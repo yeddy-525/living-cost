@@ -125,7 +125,7 @@
 
   .mode-toggle{ display:flex; gap:4px; background:var(--surface-2); border-radius:11px; padding:4px; }
   .mode-btn{
-    flex:1; border:none; background:none; color:var(--muted); font-size:12.5px; font-weight:600;
+    flex:1; border:none; background:none; color:var(--muted); font-size:12.5px; font-weight:600; white-space:nowrap;
     padding:9px 8px; border-radius:8px; cursor:pointer;
     transition:background 160ms var(--ease-out), color 160ms var(--ease-out);
   }
@@ -257,6 +257,8 @@
     <div class="mode-toggle" id="commonSeg">
       <button type="button" class="mode-btn on" data-v="common" onclick="setCommonView(this.dataset.v)">공통통장</button>
       <button type="button" class="mode-btn" data-v="event" onclick="setCommonView(this.dataset.v)">경조사통장</button>
+      <button type="button" class="mode-btn" data-v="emergency" onclick="setCommonView(this.dataset.v)">비상금통장</button>
+      <button type="button" class="mode-btn" data-v="travel" onclick="setCommonView(this.dataset.v)">여행통장</button>
     </div>
 
     <div class="month-nav">
@@ -302,6 +304,12 @@
         <button class="btn-primary" style="background:var(--muted-2);" onclick="reconcileEvent()">실제 잔액으로 맞추기</button>
       </div>
       <div class="hint" id="evHint"></div>
+    </div>
+
+    <div class="settings-sec">
+      <div class="title">비상금통장</div>
+      <div class="field"><label>목표 금액</label><input type="number" id="fFundGoal" class="amt" placeholder="0" inputmode="numeric" onchange="saveFundGoal()"></div>
+      <div class="hint">입금과 출금은 공통 탭의 비상금통장·여행통장 화면에서 + 버튼으로 직접 기록해요. 통장에 이미 있는 돈은 첫 입금으로 한 건 남기세요. 목표 금액을 0으로 두면 목표 없이 잔액만 보여줘요</div>
     </div>
 
     <div class="settings-sec">
@@ -357,7 +365,7 @@
     <div class="sheet-title"><span id="addSheetTitle">지출 추가</span><span class="sheet-close" onclick="closeAddSheet()">닫기</span></div>
 
     <div class="mode-toggle" id="modeToggle">
-      <button type="button" class="mode-btn on" data-mode="expense" onclick="setEntryMode('expense')">지출</button>
+      <button type="button" class="mode-btn on" data-mode="expense" id="expenseModeBtn" onclick="setEntryMode('expense')">지출</button>
       <button type="button" class="mode-btn" data-mode="income" id="incomeModeBtn" onclick="setEntryMode('income')">수입 (앱테크 등)</button>
     </div>
 
@@ -402,12 +410,14 @@ var SYNCED_KEY = 'lc_synced';
 var LAST_PAY_KEY = 'lc_last_pay';
 
 // 서버(Code.gs)가 이 버전보다 옛것이면 새 필드를 저장하지 못하고 조용히 버리므로, 올리지 않고 변경을 기기에 보관함
-var SCHEMA_REQUIRED = 4;
+var SCHEMA_REQUIRED = 5;
 
 var COLOR_COUNT = 16; // --cc1..--cc16
 // 공통통장 기본 카테고리. 경조사·선물은 경조사통장에서 나가므로 넣지 않음
 // 새로 설치할 때만 쓰는 기본 목록. 이미 쓰는 기기는 설정에서 추가·삭제한 목록이 그대로 유지됨
 var DEFAULT_CATS = ['월세','이자','관리비','전기세','가스비','물 세','인터넷','식비','커피','생필품','교통비','구독료','폰요금','보험','의료비','저축','기타'];
+var FUND_CATS = ['기타'];
+var DEFAULT_FUND_GOAL = 5000000; // 비상금통장 목표 (설정에서 바꿀 수 있음)
 var PERSONAL_CATS = ['용돈','식비','커피','교통비','의류','취미','구독료','폰요금','보험','의료비','투자','저축','기타'];
 // 지출 시트에 바로 보이는 카테고리 (장부별). 나머지는 "더보기"를 눌러야 나옴. 목록에 없는 장부(경조사)는 전부 보임 (2026-10-28 확정)
 var MAIN_CATS = { common:['식비','커피','생필품'], yj:['식비','커피','교통비','의류','취미'], jh:['식비','커피','교통비','의류','취미'] };
@@ -417,7 +427,7 @@ var EVENT_CATS = ['경조사','선물','기타'];
 // 예전 카테고리를 새 목록으로 옮길 때의 이름 변환. 여기에 없는 이름(예: 데이트)은 그대로 목록에 추가됨
 var CAT_RENAME = { '월세':'주거', '관리비':'주거', '교통':'교통비', '기타고정비':'기타' };
 var PAYS = ['신용카드','체크카드','현금','계좌이체'];
-var LEDGER_NAMES = { common:'공통통장', event:'경조사통장', yj:'예진', jh:'재하' };
+var LEDGER_NAMES = { common:'공통통장', event:'경조사통장', emergency:'비상금통장', travel:'여행통장', yj:'예진', jh:'재하' };
 
 // ── 상태 ────────────────────────────────────────────────────────────────
 var D = normalize(load() || {});
@@ -426,7 +436,7 @@ var pending = loadPending(); // 아직 구글시트에 확인되지 않은 변�
 var today = new Date();
 var viewMonth = ym(today);
 var tab = 'common';        // 'common' | 'yj' | 'jh' | 'settings'
-var commonView = 'common'; // 공통 탭 안의 전환: 'common' | 'event'
+var commonView = 'common'; // 공통 탭 안의 전환: 'common' | 'event' | 'emergency' | 'travel'
 var activeFilter = 'all';
 var activePay = 'all';
 var entryMode = 'expense';
@@ -476,14 +486,18 @@ function shiftMonth(delta){
 }
 
 // ── 장부 ────────────────────────────────────────────────────────────────
-// 장부 4개: common(공통통장), event(경조사통장), yj(예진), jh(재하). 공통은 D 바로 아래, 나머지는 D.ledgers 아래에 따로 저장함
+// 장부 6개: common(공통통장), event(경조사통장), emergency(비상금통장), travel(여행통장), yj(예진), jh(재하). 공통은 D 바로 아래, 나머지는 D.ledgers 아래에 따로 저장함
 // (공통 지출과 같은 배열에 섞으면, 아직 옛 화면을 쓰는 기기가 개인 지출을 공통 지출로 착각하기 때문)
 function curLedger(){ return tab === 'common' ? commonView : (tab === 'settings' ? 'common' : tab); }
 function isCommon(l){ return !l || l === 'common'; }
 function bucket(d, l){ return isCommon(l) ? d : d.ledgers[l]; }      // expenses/income 배열을 가진 객체
 function catsOf(d, l){ return isCommon(l) ? d.cats.list : d.ledgers[l].cats; }
+// 비상금·여행통장: 입금과 출금을 직접 기록하는 통장. 잔액은 누적(월 단위로 리셋하지 않음)이고 결제수단·카드는 없음
+function isFund(l){ return l === 'emergency' || l === 'travel'; }
+function expWord(l){ return isFund(l) ? '출금' : '지출'; }
+function incWord(l){ return isFund(l) ? '입금' : '수입'; }
 function supportsIncome(l){ return l !== 'event'; }
-function supportsPay(l){ return l !== 'event'; }               // 결제수단: 공통통장 + 개인 장부 (경조사 제외)
+function supportsPay(l){ return l === 'common' || l === 'yj' || l === 'jh'; } // 결제수단: 공통통장 + 개인 장부 (경조사·비상금·여행 제외)
 function supportsCards(l){ return l === 'yj' || l === 'jh'; }  // 카드 이름·실적: 개인 장부만
 function lastPayKey(l){ return isCommon(l) ? LAST_PAY_KEY : LAST_PAY_KEY + '_' + l; } // 공통은 예전 키 그대로
 function cardName(l, id){
@@ -573,11 +587,11 @@ function normalize(d){
 
   // 예진/재하/경조사 장부. 카테고리가 비어 있으면 기본 목록으로 시작
   d.ledgers = d.ledgers || {};
-  ['yj','jh','event'].forEach(function(l){
+  ['yj','jh','event','emergency','travel'].forEach(function(l){
     var b = d.ledgers[l] = d.ledgers[l] || {};
     b.expenses = b.expenses || [];
     b.income = b.income || [];
-    if(!(b.cats && b.cats.length)) b.cats = (l === 'event' ? EVENT_CATS : PERSONAL_CATS).slice();
+    if(!(b.cats && b.cats.length)) b.cats = (l === 'event' ? EVENT_CATS : isFund(l) ? FUND_CATS : PERSONAL_CATS).slice();
     b.cards = b.cards || []; // 신용카드 목록 { id, name, target } (schema 4)
   });
   var ev = d.eventCfg = d.eventCfg || {};
@@ -585,6 +599,10 @@ function normalize(d){
   ev.each = Number(ev.each) || 0;
   ev.anchor = ev.anchor || {};
   ev.anchor = { date: ev.anchor.date || '', balance: Number(ev.anchor.balance) || 0 };
+
+  d.goals = d.goals || {};
+  if(d.goals.emergency == null) d.goals.emergency = DEFAULT_FUND_GOAL; // 0은 "목표 없음"으로 직접 저장한 값이라 그대로 둠
+  d.goals.emergency = Number(d.goals.emergency) || 0;
 
   d._savedAt = d._savedAt || 0;
   return d;
@@ -614,6 +632,7 @@ function applyOp(d, op){
     if(isCommon(l)) d.cats.list = d.cats.list.filter(function(c){ return c !== op.name; });
     else d.ledgers[l].cats = d.ledgers[l].cats.filter(function(c){ return c !== op.name; });
   }
+  else if(op.t === 'goal'){ d.goals = d.goals || {}; d.goals[l] = Number(op.v) || 0; }
   else if(op.t === 'ev') d.eventCfg = JSON.parse(JSON.stringify(op.cfg));
   else if(op.t === 'cardAdd'){ var cards = d.ledgers[l].cards; if(!cards.some(function(c){ return c.id === op.card.id; })) cards.push(op.card); }
   else if(op.t === 'cardDel') d.ledgers[l].cards = d.ledgers[l].cards.filter(function(c){ return c.id !== op.id; });
@@ -842,6 +861,7 @@ function renderLedger(){
   var l = curLedger();
   if(l === 'common') renderCommonCard();
   else if(l === 'event') renderEventCard();
+  else if(isFund(l)) renderFundCard(l);
   else renderPersonalCard(l);
 }
 
@@ -1001,6 +1021,42 @@ function renderEventCard(){
     '</div>';
 }
 
+// 비상금·여행통장 상단 카드: 보고 있는 달 말일까지의 누적 입금 - 누적 출금이 잔액. 비상금통장은 목표(설정)까지의 진행도를 함께 보여줌
+function fundBalance(l, ymStr){
+  var b = D.ledgers[l];
+  function upTo(list){ return sumAmount(list.filter(function(e){ return e.date.slice(0,7) <= ymStr; })); }
+  return upTo(b.income) - upTo(b.expenses);
+}
+function renderFundCard(l){
+  var card = el('ledgerCard');
+  var balance = fundBalance(l, viewMonth);
+  var inSum = sumAmount(ledgerIncome(viewMonth));
+  var outSum = sumAmount(ledgerExpenses(viewMonth));
+  var isCurrentMonth = viewMonth === ym(today);
+  var goal = l === 'emergency' ? (D.goals.emergency || 0) : 0;
+  var monthLine = '<div class="ledger-label num">이번 달 입금 +' + fmtWon(inSum) + ' · 출금 -' + fmtWon(outSum) + '</div>';
+  var unit = (isCurrentMonth ? '' : '월말 ') + '잔액';
+  var empty = (!D.ledgers[l].income.length && !D.ledgers[l].expenses.length)
+    ? '<div class="ledger-empty">+ 버튼에서 입금을 기록하면 잔액을 계산해요. 통장에 이미 있는 돈은 첫 입금으로 남기세요</div>' : '';
+
+  if(goal > 0){
+    var need = Math.max(0, goal - balance);
+    var pct = Math.max(0, Math.min(100, balance / goal * 100));
+    card.innerHTML =
+      '<div class="ledger-label ledger-label-row"><span>목표 <span class="num">' + fmtWon(goal) + '</span></span><span class="total num' + (balance < 0 ? ' over' : '') + '">' + unit + ' ' + fmtWon(balance) + '</span></div>' +
+      '<div class="ledger-amt num">' + fmtWon(balance) + '<span class="u">모였어요</span></div>' +
+      (need <= 0 ? '<div class="pace-badge daily">목표 금액이 모두 채워졌어요</div>' : '') +
+      monthLine +
+      '<div class="ledger-track"><div class="ledger-fill" style="width:' + pct + '%; background:var(--accent);"></div></div>' +
+      '<div class="ledger-foot num"><span>' + fmtWon(need) + ' 부족</span><span>' + Math.round(pct) + '% 채워짐</span></div>' + empty;
+    return;
+  }
+  card.innerHTML =
+    '<div class="ledger-label ledger-label-row"><span>' + LEDGER_NAMES[l] + ' ' + unit + '</span></div>' +
+    '<div class="ledger-amt num">' + fmtWon(balance) + '<span class="u">남았어요</span></div>' +
+    monthLine + empty;
+}
+
 // 색상은 카테고리 목록의 순서(index)로 결정됨. 목록에 없는(삭제된) 카테고리의 옛 지출은 회색으로 표시
 function catColor(name, list){
   var idx = (list || catList()).indexOf(name);
@@ -1028,7 +1084,7 @@ function renderDonut(){
   var card = el('donutCard');
   var data = categoryBreakdown();
   if(!data.rows.length){
-    card.innerHTML = '<div class="donut-empty">아직 이번 달 지출이 없어요</div>';
+    card.innerHTML = '<div class="donut-empty">아직 이번 달 ' + expWord(curLedger()) + '이 없어요</div>';
     return;
   }
   // 조각 경계는 반올림하지 않은 비율로 계산해야 합이 100%를 넘지 않음
@@ -1058,7 +1114,7 @@ function renderFilterChips(){
     chips.push('<span class="chip ' + (activeFilter===c?'on':'') + '" data-n="' + attr(c) + '" onclick="setFilter(this.dataset.n)">' + escapeHtml(c) + '</span>');
   });
   if(supportsIncome(curLedger())){
-    chips.push('<span class="chip ' + (activeFilter==='수입'?'on income-on':'') + '" onclick="setFilter(\'수입\')">수입</span>');
+    chips.push('<span class="chip ' + (activeFilter==='수입'?'on income-on':'') + '" onclick="setFilter(\'수입\')">' + incWord(curLedger()) + '</span>');
   }
   el('filterChips').innerHTML = chips.join('');
 }
@@ -1106,7 +1162,7 @@ function incomeRowHtml(e){
   return '<div class="row">' +
     '<span class="cat-dot" style="background:var(--pos);"></span>' +
     '<span class="date num">' + Number(d[1]) + '/' + Number(d[2]) + '</span>' +
-    '<span class="name">' + escapeHtml(e.name || '수입') + '</span>' +
+    '<span class="name">' + escapeHtml(e.name || incWord(curLedger())) + '</span>' +
     '<span class="amt num" style="color:var(--pos);">+' + fmtWon(e.amount) + '</span>' +
     '<span class="rt"><span class="edit" onclick="openEditIncome(\'' + e.id + '\')">수정</span><span class="del" onclick="tryDeleteIncome(\'' + e.id + '\')">삭제</span></span>' +
   '</div>';
@@ -1122,7 +1178,7 @@ function renderExpenseList(){
   if(activeFilter === '수입' && supportsIncome(curLedger())){
     var incomeOnly = ledgerIncome(viewMonth).sort(byDateDesc);
     sumEl.innerHTML = incomeOnly.length ? ('합계 <b>' + fmtWon(sumAmount(incomeOnly)) + '</b>') : '';
-    box.innerHTML = incomeOnly.length ? incomeOnly.map(incomeRowHtml).join('') : '<div class="list-empty">이번 달 수입 내역이 없어요</div>';
+    box.innerHTML = incomeOnly.length ? incomeOnly.map(incomeRowHtml).join('') : '<div class="list-empty">이번 달 ' + incWord(curLedger()) + ' 내역이 없어요</div>';
     return;
   }
 
@@ -1160,7 +1216,7 @@ function tryDeleteIncome(id){
   var l = curLedger();
   var e = bucket(D, l).income.find(function(x){ return x.id === id; });
   if(!e) return;
-  if(confirm((e.name || '수입') + ' (+' + fmtWon(e.amount) + ') 삭제할까요?')) commit({ t:'inDel', l:l, id:id });
+  if(confirm((e.name || incWord(l)) + ' (+' + fmtWon(e.amount) + ') 삭제할까요?')) commit({ t:'inDel', l:l, id:id });
 }
 
 // ── 지출/수입 추가 시트 ──────────────────────────────────────────────────
@@ -1223,18 +1279,18 @@ function setEntryMode(mode){
 
   var isIncome = mode === 'income';
   var isEditing = !!editingId;
-  el('addSheetTitle').textContent = isEditing
-    ? (isIncome ? '수입 수정' : '지출 수정')
-    : (isIncome ? '수입 추가' : '지출 추가');
-  el('incomeModeBtn').textContent = l === 'common' ? '수입 (앱테크 등)' : '수입 (월급 등)';
-  el('fNameLabel').textContent = isIncome ? '출처 (선택)' : '항목명';
-  el('fName').placeholder = isIncome ? (l === 'common' ? '예: 캐시워크, 오늘의집 적립' : '예: 10월 월급') : '예: 이마트 장보기';
+  var inW = incWord(l), exW = expWord(l);
+  el('addSheetTitle').textContent = (isIncome ? inW : exW) + (isEditing ? ' 수정' : ' 추가');
+  el('expenseModeBtn').textContent = exW;
+  el('incomeModeBtn').textContent = isFund(l) ? inW : (l === 'common' ? '수입 (앱테크 등)' : '수입 (월급 등)');
+  el('fNameLabel').textContent = isIncome ? (isFund(l) ? '메모 (선택)' : '출처 (선택)') : '항목명';
+  el('fName').placeholder = isIncome ? (isFund(l) ? '예: 처음 가지고 있던 금액' : l === 'common' ? '예: 캐시워크, 오늘의집 적립' : '예: 10월 월급') : (isFund(l) ? '예: 제주 항공권' : '예: 이마트 장보기');
   el('catField').style.display = isIncome ? 'none' : 'flex';
   el('payField').style.display = (!isIncome && supportsPay(l)) ? 'flex' : 'none'; // 결제수단은 경조사 장부 제외
   el('incomeHint').style.display = isIncome ? 'block' : 'none';
   el('incomeHint').textContent = l === 'common'
     ? '예산에는 포함되지 않고, 상단 총액에만 더해져요 (생활비통장에 합쳐지는 돈)'
-    : '이 장부에 들어오는 돈이에요. 남은 돈 계산에 반영돼요';
+    : isFund(l) ? '이 통장에 들어온 돈이에요. 잔액에 더해져요' : '이 장부에 들어오는 돈이에요. 남은 돈 계산에 반영돼요';
   renderSuggestions();
 }
 
@@ -1368,6 +1424,7 @@ function fillSettings(){
   var c = D.eventCfg;
   el('fEvTarget').value = c.target || '';
   el('fEvEach').value = c.each || '';
+  el('fFundGoal').value = D.goals.emergency || '';
   el('fGasUrl').value = gasUrl();
   el('fGasKey').value = gasKey();
   renderCatSettingsLists();
@@ -1428,6 +1485,10 @@ function saveEventCfg(){
   commit({ t:'ev', cfg:{ target:target, each:each, anchor:anchor } });
 }
 
+function saveFundGoal(){
+  commit({ t:'goal', l:'emergency', v:Number(el('fFundGoal').value) || 0 });
+}
+
 function reconcileEvent(){
   if(!D.eventCfg.target){ alert('먼저 목표 금액을 저장해주세요'); return; }
   var v = prompt('경조사통장의 지금 실제 잔액(원)을 입력해주세요');
@@ -1440,7 +1501,7 @@ function reconcileEvent(){
 }
 
 function renderCatSettingsLists(){
-  el('catLedgerChips').innerHTML = ['common','event','yj','jh'].map(function(l){
+  el('catLedgerChips').innerHTML = ['common','event','emergency','travel','yj','jh'].map(function(l){
     return '<span class="chip ' + (settingsCatLedger===l?'on':'') + '" data-n="' + l + '" onclick="pickCatLedger(this.dataset.n)">' + LEDGER_NAMES[l] + '</span>';
   }).join('');
   var list = catsOf(D, settingsCatLedger);

@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 // 앱이 이 값을 확인해서, 서버가 옛 버전이면 올리지 않고 변경을 기기에 보관함 (새 필드가 조용히 버려지는 사고 방지)
-const SCHEMA = 4
+const SCHEMA = 5
 
 const SH = {
   EXPENSES : 'Expenses',
@@ -19,14 +19,14 @@ const SH = {
   CATS_VAR : 'Categories_Variable', // 예전 구조, 이전 데이터를 읽어서 옮길 때만 사용
   CATS_FIX : 'Categories_Fixed',    // 예전 구조, 이전 데이터를 읽어서 옮길 때만 사용
   SETTINGS : 'Settings',
-  LEDGER_EXP  : 'Ledger_Expenses',   // 예진/재하/경조사 장부의 지출 (ledger 열로 구분)
+  LEDGER_EXP  : 'Ledger_Expenses',   // 예진/재하/경조사/비상금/여행 장부의 지출 (ledger 열로 구분)
   LEDGER_INC  : 'Ledger_Income',
   LEDGER_CATS : 'Ledger_Categories',
   LEDGER_CARDS: 'Ledger_Cards',      // 예진/재하가 등록한 신용카드 (실적 기준액 포함)
-  EVENT       : 'Event'              // 경조사통장 설정 (key, value)
+  EVENT       : 'Event'              // 경조사통장 설정 + 비상금통장 목표 (key, value)
 }
 
-const LEDGERS = ['yj', 'jh', 'event']
+const LEDGERS = ['yj', 'jh', 'event', 'emergency', 'travel']
 
 // sub는 예전 고정비 세부카테고리 열이라 값은 항상 비어 있음 (열 위치를 유지하려고 남겨둠)
 const EXPENSE_COLS = ['id','date','amount','name','cat','sub','pay']
@@ -67,6 +67,7 @@ function doGet(e) {
         },
         ledgers: readLedgers(ss),
         eventCfg: readEvent(ss),
+        goals: readGoals(ss),
         _schema: SCHEMA,
         _savedAt: readSavedAt(ss)
       })
@@ -87,6 +88,7 @@ function doPost(e) {
       const income = D.income || []
       // 개인/경조사 장부 영역이 들어 있지 않은 업로드(옛 화면)로는 그 시트를 비우지 않음
       const flat = D.ledgers ? flatLedgers(D.ledgers) : null
+      if (flat) keepAbsentLedgers(ss, D.ledgers, flat)
 
       if (shrinks(rowCount(ss, SH.EXPENSES), expenses.length) || shrinks(rowCount(ss, SH.INCOME), income.length) ||
           (flat && (shrinks(rowCount(ss, SH.LEDGER_EXP), flat.exp.length) || shrinks(rowCount(ss, SH.LEDGER_INC), flat.inc.length)))) {
@@ -105,7 +107,8 @@ function doPost(e) {
         writeRows(ss, SH.LEDGER_CATS, flat.cats, LEDGER_CAT_COLS)
         writeRows(ss, SH.LEDGER_CARDS, flat.cards, LEDGER_CARD_COLS)
       }
-      if (D.eventCfg) writeEvent(ss, D.eventCfg)
+      // 목표값(goals)이 없는 업로드(옛 화면)는 시트에 있던 값을 유지함
+      writeEvent(ss, D.eventCfg || readEvent(ss), Object.assign({}, readGoals(ss), D.goals || {}))
       writeSavedAt(ss, D._savedAt || Date.now())
 
       return json({ ok: true, _schema: SCHEMA })
@@ -225,7 +228,7 @@ function writeDeposits(ss, deposits) {
   writeRows(ss, SH.DEPOSITS, rows, DEPOSIT_COLS, ['month'])
 }
 
-// ── 개인(yj, jh)/경조사(event) 장부 — 한 시트에 ledger 열로 구분해서 저장 ─────────
+// ── 개인(yj, jh)/경조사(event)/비상금(emergency)/여행(travel) 장부 — 한 시트에 ledger 열로 구분해서 저장 ─────────
 
 function readLedgers(ss) {
   const out = {}
@@ -265,6 +268,19 @@ function keepPayFromOldClients(ss, rows) {
   })
 }
 
+// 업로드에 들어 있지 않은 장부(새 장부를 모르는 옛 화면)는 시트에 있던 행을 그대로 유지함
+function keepAbsentLedgers(ss, ledgers, flat) {
+  const absent = LEDGERS.filter(function(l) { return !ledgers[l] })
+  if (!absent.length) return
+  function keep(sheet, cols, out) {
+    readRows(ss, sheet, cols).forEach(function(r) { if (absent.indexOf(String(r.ledger)) >= 0) out.push(r) })
+  }
+  keep(SH.LEDGER_EXP, LEDGER_EXP_COLS, flat.exp)
+  keep(SH.LEDGER_INC, LEDGER_INC_COLS, flat.inc)
+  keep(SH.LEDGER_CATS, LEDGER_CAT_COLS, flat.cats)
+  keep(SH.LEDGER_CARDS, LEDGER_CARD_COLS, flat.cards)
+}
+
 function flatLedgers(ledgers) {
   const exp = [], inc = [], cats = [], cards = []
   LEDGERS.forEach(function(l) {
@@ -279,9 +295,22 @@ function flatLedgers(ledgers) {
 
 // ── Event 시트 (경조사통장 설정: 목표 금액, 각자 월 입금액, 실제 잔액으로 맞춘 기준일/기준 잔액) ──
 
-function readEvent(ss) {
+function readEventMap(ss) {
   const m = {}
   readRows(ss, SH.EVENT, ['key', 'value']).forEach(function(r) { m[String(r.key)] = r.value })
+  return m
+}
+
+// 비상금통장 목표 금액. 시트에 값이 없으면 키를 빼서, 앱이 기본값을 쓰게 함 (0은 "목표 없음"으로 직접 저장한 값)
+function readGoals(ss) {
+  const m = readEventMap(ss)
+  const out = {}
+  if (m.goalEmergency !== undefined && m.goalEmergency !== '') out.emergency = Number(m.goalEmergency) || 0
+  return out
+}
+
+function readEvent(ss) {
+  const m = readEventMap(ss)
   return {
     target: Number(m.target) || 0,
     each: Number(m.each) || 0,
@@ -289,14 +318,16 @@ function readEvent(ss) {
   }
 }
 
-function writeEvent(ss, cfg) {
+function writeEvent(ss, cfg, goals) {
   const a = cfg.anchor || {}
-  writeRows(ss, SH.EVENT, [
+  const rows = [
     { key: 'target', value: cfg.target || 0 },
     { key: 'each', value: cfg.each || 0 },
     { key: 'anchorDate', value: a.date || '' },
     { key: 'anchorBalance', value: a.balance || 0 }
-  ], ['key', 'value'], ['value'])
+  ]
+  if (goals && goals.emergency != null) rows.push({ key: 'goalEmergency', value: Number(goals.emergency) || 0 })
+  writeRows(ss, SH.EVENT, rows, ['key', 'value'], ['value'])
 }
 
 // ── Categories 시트 (name 한 컬럼짜리 단순 리스트) ─────────────────────────
