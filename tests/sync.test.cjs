@@ -78,7 +78,9 @@ async function verifySync(gasSource, htmlSource) {
     local.setItem('lc_gas_key', 'test-key');
     return new Function('localStorage', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'alert', 'document', script + `
       renderAll = renderSyncStatus = setSyncIndicator = function(){};
-      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance, commonBudgetInfo, scheduledExpenses, refundsForMonth, cardPerformanceExpenses, allowanceInfo,
+      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance, commonBudgetInfo, scheduledExpenses, refundsForMonth, cardPerformanceExpenses, allowanceInfo, monthPlanDrafts, planGoal, recordedPlanAmount, balanceThrough, fundPlanNeed,
+        availablePlanTransactions, readBulkText, bulkTransaction,
+        showPlan: function(who,month){ tab = who; viewMonth = month; renderPlanPanel(); return document; },
         showPersonal: function(who,month){ tab = who; viewMonth = month; renderLedger(); return document; },
         showCommon: function(month){ viewMonth = month; renderCommonCard(); renderSharedPlan(); return document; },
         state: function(){ return D; }, queued: function(){ return pending.length; }, settled: function(){ return flushP; } };
@@ -285,6 +287,81 @@ async function verifySync(gasSource, htmlSource) {
   const secondDevice = client(transport);
   await secondDevice.pull();
   check(secondDevice.allowanceInfo(secondDevice.state(),'yj','2027-02').remaining === -30000, 'allowance state and derived carry load on another device');
+
+  const planner = client(transport);
+  await planner.pull();
+  const plan = (who,month) => planner.monthPlanDrafts(planner.state(),month)[who];
+  const goal = (who,month,item) => planner.planGoal(planner.state(),who,month,item,plan(who,month));
+  const actual = (who,month,item) => planner.recordedPlanAmount(planner.state(),who,month,item);
+  planner.commit({t:'eventCutover',anchor:{date:'2026-12-20',balance:1000}});
+  planner.commit({t:'goal',l:'emergency',v:1600});
+  planner.commit({t:'planBase',l:'yj',month:'2026-12',amounts:{salary:3000,saving:300,housing:100,event:700,emergency:300,travel:100,isa:2000}});
+  planner.commit({t:'planBase',l:'jh',month:'2026-12',amounts:{salary:2800,saving:200,housing:100,event:500,emergency:300,travel:100,isa:1600}});
+  await planner.settled();
+  planner.commit({t:'planMonth',month:'2026-12'});
+  await planner.settled();
+  check(goal('yj','2026-12','event') === 500 && goal('jh','2026-12','event') === 500 && goal('yj','2026-12','emergency') === 0, 'fund targets split the shortage and emergency is paused by default');
+  check(goal('yj','2026-12','isa') === 1500 && goal('jh','2026-12','isa') === 1100 && goal('yj','2026-12','shared') === 3000, 'ISA allocation and common contribution are per person');
+  const decemberPanel = planner.showPlan('yj','2026-12');
+  check(decemberPanel.getElementById('planReminders').innerHTML.includes('아직 이번 달 ISA에 투자하지 않았어요.'), 'unfulfilled ISA goal has the requested message');
+
+  planner.commit({t:'planActual',l:'yj',month:'2026-12',item:'event',actual:{mode:'manual',date:'2026-12-24',amount:200}});
+  planner.commit({t:'planActual',l:'yj',month:'2026-12',item:'isa',actual:{mode:'manual',date:'2026-12-24',amount:300}});
+  await planner.settled();
+  check(planner.balanceThrough(planner.state(),'event','2026-12-20') === 1000 &&
+    planner.balanceThrough(planner.state(),'event','2026-12-31') === 1200, 'actual event deposit increases balance only after cutover; old assumptions do not add money');
+  planner.showPlan('yj','2026-12');
+  check(actual('yj','2026-12','isa') === 300 &&
+    decemberPanel.getElementById('planReminders').innerHTML.includes('1,200원 남았어요'), 'partial ISA fulfilment displays the remaining target');
+  check(goal('yj','2026-12','isa') === 1500, 'actual fund deposit does not change the frozen ISA target');
+
+  planner.commit({t:'planBase',l:'yj',month:'2026-12',amounts:{salary:3000,saving:300,housing:100,event:700,emergency:300,travel:100,isa:2200}});
+  planner.commit({t:'fundPause',month:'2027-01',paused:false});
+  await planner.settled();
+  check(goal('yj','2026-12','isa') === 1500 && goal('yj','2027-01','event') === 400 &&
+    goal('yj','2027-01','emergency') === 200 && goal('yj','2027-01','isa') === 1600, 'future plan uses confirmed balance and resumes emergency deposits, while frozen plan stays fixed');
+  planner.commit({t:'planMonth',month:'2027-01'});
+  await planner.settled();
+  planner.commit({t:'planEdit',l:'yj',month:'2027-01',amounts:{...plan('yj','2027-01').amounts,travel:700}});
+  await planner.settled();
+  check(goal('yj','2027-01','travel') === 700 && goal('yj','2027-02','travel') === 100, 'single month override does not change the default');
+  planner.commit({t:'in',l:'emergency',item:{id:'target-reached',date:'2027-01-01',name:'합성 입금',amount:400}});
+  await planner.settled();
+  check(goal('yj','2027-01','emergency') === 200 && goal('yj','2027-02','emergency') === 0, 'reaching target stops future allocations without changing a frozen month');
+  planner.commit({t:'ex',l:'emergency',item:{...expense('emergency-out'),date:'2027-02-01',amount:200}});
+  await planner.settled();
+  check(goal('yj','2027-03','emergency') === 100, 'falling below target resumes an enabled replenishment plan');
+
+  planner.commit({t:'in',l:'yj',item:{id:'salary-confirmed',date:'2026-12-25',name:'합성 급여',amount:3000}});
+  planner.commit({t:'planActual',l:'yj',month:'2026-12',item:'salary',actual:{mode:'linked',ids:['salary-confirmed']}});
+  planner.commit({t:'planActual',l:'yj',month:'2027-01',item:'travel',actual:{mode:'linked',ids:['travel']}});
+  planner.commit({t:'planActual',l:'jh',month:'2027-01',item:'travel',actual:{mode:'linked',ids:['travel']}});
+  await planner.settled();
+  check(actual('yj','2026-12','salary') === 3000 && actual('yj','2027-01','travel') === 3000 &&
+    actual('jh','2027-01','travel') === 0 && read().ledgers.travel.income.length === 1, 'linked actuals use existing transactions and one fund deposit is not claimed twice');
+  planner.commit({t:'planActual',l:'yj',month:'2026-12',item:'event',actual:{mode:'manual',date:'2026-12-24',amount:0}});
+  await planner.settled();
+  check(actual('yj','2026-12','event') === 0 && planner.balanceThrough(planner.state(),'event','2026-12-31') === 1000,
+    'cancelling direct fund confirmation also reverses its generated deposit');
+
+  const pasted = planner.readBulkText('2027-01-15 | 합성 커피 | 5,500 | 커피 | 신용카드 | 합성 카드\n\n2027-02-29 | 합성 오류 | 1 | 커피 | 현금');
+  check(pasted.length === 2 && pasted[0].cells[5] === '합성 카드', 'bulk parsing trims cells, ignores blank lines and keeps card name');
+  const raw = {date:pasted[0].cells[0],name:pasted[0].cells[1],amount:pasted[0].cells[2],cat:pasted[0].cells[3],pay:pasted[0].cells[4],card:'card'};
+  const validBulk = planner.bulkTransaction(raw,'yj',planner.state());
+  check(!validBulk.errors.length && validBulk.item.amount === 5500 && validBulk.item.card === 'card', 'bulk accepts a valid amount and card');
+  check(planner.bulkTransaction({...raw,date:'2027-02-29',name:'=SUM(1,2)',amount:'1,23'},'yj',planner.state()).errors.length === 3, 'bulk catches invalid local date, formula and malformed amount');
+  check(planner.bulkTransaction({...raw,card:'unknown'},'yj',planner.state()).errors.includes('카드'), 'bulk rejects a missing card ID');
+  const secondImporter = client(transport);
+  await secondImporter.pull();
+  planner.commit({t:'expenseBatch',l:'yj',entries:[{item:{...validBulk.item,id:'bulk-first'},allowDuplicate:false}]});
+  secondImporter.commit({t:'expenseBatch',l:'yj',entries:[{item:{...validBulk.item,id:'bulk-second'},allowDuplicate:false}]});
+  await Promise.all([planner.settled(),secondImporter.settled()]);
+  check(read().ledgers.yj.expenses.filter(e=>e.name==='합성 커피').length === 1, 'concurrent bulk imports retain one copy of the same transaction');
+  planner.commit({t:'expenseBatch',l:'yj',entries:[{item:{...validBulk.item,id:'bulk-approved'},allowDuplicate:true}]});
+  await planner.settled();
+  planner.commit({t:'expenseBatch',l:'yj',entries:[{item:{...validBulk.item,id:'bulk-approved'},allowDuplicate:true}]});
+  await planner.settled();
+  check(read().ledgers.yj.expenses.filter(e=>e.name==='합성 커피').length === 2, 'explicit separate transaction is saved and replay keeps the same ID');
 
   let writes = 0;
   const busy = client(opts => {

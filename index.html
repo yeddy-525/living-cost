@@ -119,9 +119,23 @@
   .form-dialog[open]{ display:block; }
   .form-dialog::backdrop{ background:transparent; }
   .ledger[hidden], #allowanceCategoryForm[hidden], #allowanceExpenseField[hidden]{ display:none; }
+  #planEditorFields{ display:grid; gap:10px; }
+  .plan-amounts{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .plan-row strong{ color:var(--ink); }
+  .plan-reminder{ color:var(--muted); font-size:12px; line-height:1.45; margin:4px 0; }
+  #transactionHeading h2{ margin:0; font-size:15px; }
+  #bulkSave[hidden], #bulkOpen[hidden]{ display:none; }
+  #fBulkText{ width:100%; border:1px solid var(--line); border-radius:10px; padding:9px; resize:vertical; background:var(--surface); color:var(--ink); font:inherit; }
+  .bulk-row{ margin:0 0 10px; min-inline-size:0; border:1px solid var(--line); border-radius:10px; padding:8px; }
+  .bulk-fields{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 8px; }
+  .bulk-fields input{ min-width:0; width:100%; }
+  .bulk-row p{ margin:4px 0 0; overflow-wrap:anywhere; }
+  .bulk-row > .checkbox-label{ min-height:42px; display:flex; align-items:center; gap:6px; }
+  #bulkStatus{ margin:0; }
   .personal-detail{ display:block; }
   .personal-detail summary{ color:var(--ink); padding:2px 0; }
   .allowance-form{ display:flex; flex-direction:column; gap:8px; }
+  #eventCutoverButton[hidden], #planItems[hidden]{ display:none; }
   .allowance-form + .allowance-form{ border-top:1px solid var(--line); padding-top:12px; }
   .allowance-form h3{ margin:0; font-size:14px; }
   .field.allowance-cats{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
@@ -309,6 +323,13 @@
       <details class="shared-details" id="refundPaidGroup"><summary id="refundPaidLabel">입금 확인</summary><div id="refundPaid"></div></details>
     </section>
 
+    <section class="shared-plan" id="moneyPlan" aria-labelledby="moneyPlanTitle" hidden>
+      <div class="shared-head"><h2 id="moneyPlanTitle">이번 달 자금 계획</h2><button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),false)">기본 설정</button></div>
+      <p class="ledger-label" id="planSummary"></p>
+      <details class="shared-details" id="planItems"><summary>예정 금액과 이행 현황</summary><div id="planRows"></div></details>
+      <div id="planReminders"></div>
+    </section>
+
     <details class="ledger personal-detail shared-details" id="personalFinance" hidden>
       <summary>전체 자금 현황</summary>
       <div id="personalFinanceBody"></div>
@@ -320,6 +341,7 @@
 
     <div class="donut-card" id="donutCard"></div>
 
+    <div class="shared-head" id="transactionHeading"><h2>거래 내역</h2><button type="button" class="shared-action" id="bulkOpen" onclick="openBulk()">일괄 등록</button></div>
     <div class="chip-row" id="filterChips"></div>
 
     <div class="chip-row" id="payChips"></div>
@@ -353,11 +375,14 @@
         <button class="btn-primary" style="background:var(--muted-2);" onclick="reconcileEvent()">실제 잔액으로 맞추기</button>
       </div>
       <div class="hint" id="evHint"></div>
+      <button type="button" id="eventCutoverButton" class="add-row" onclick="startEventActual()">실제 입금 기록 시작</button>
     </div>
 
     <div class="settings-sec">
       <div class="title">비상금통장</div>
       <div class="field"><label>목표 금액</label><input type="number" id="fFundGoal" class="amt" placeholder="0" inputmode="numeric" onchange="saveFundGoal()"></div>
+      <div class="hint" id="fundPauseHint"></div>
+      <button type="button" class="add-row" id="fundPauseButton" onclick="toggleFundPause()">적립 재개</button>
       <div class="hint">입금과 출금은 공통 탭의 비상금통장·여행통장 화면에서 + 버튼으로 직접 기록해요. 통장에 이미 있는 돈은 첫 입금으로 한 건 남기세요. 목표 금액을 0으로 두면 목표 없이 잔액만 보여줘요</div>
     </div>
 
@@ -366,6 +391,14 @@
       <div class="chip-row" id="catLedgerChips"></div>
       <div id="catList"></div>
       <button class="add-row" onclick="addCategory()">+ 카테고리 추가</button>
+    </div>
+
+    <div class="settings-sec">
+      <div class="title">개인 자금 계획</div>
+      <div class="sync-row">
+        <button type="button" class="btn-primary" onclick="openPlanEditor('yj',false)">예진 기본 계획</button>
+        <button type="button" class="btn-primary" onclick="openPlanEditor('jh',false)">재하 기본 계획</button>
+      </div>
     </div>
 
     <div class="settings-sec">
@@ -507,6 +540,33 @@
   </div>
 </dialog>
 
+<dialog class="overlay form-dialog" id="planOverlay" aria-labelledby="planEditorTitle" oncancel="event.preventDefault(); closePlanDialog()">
+  <div class="dim" onclick="closePlanDialog()"></div>
+  <form class="sheet" onsubmit="savePlanDialog(event)">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title"><span id="planEditorTitle">자금 계획</span><button type="button" class="shared-action" onclick="closePlanDialog()">닫기</button></div>
+    <div id="planEditorFields"></div>
+    <button class="btn-primary btn-save">저장</button>
+  </form>
+</dialog>
+
+<dialog class="overlay form-dialog" id="bulkOverlay" aria-labelledby="bulkTitle" oncancel="event.preventDefault(); closeBulk()">
+  <div class="dim" onclick="closeBulk()"></div>
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title"><span id="bulkTitle">거래 일괄 등록</span><button type="button" class="shared-action" onclick="closeBulk()">닫기</button></div>
+    <div class="field">
+      <label for="fBulkText">지출 내역 붙여넣기 (한 줄에 한 건)</label>
+      <textarea id="fBulkText" rows="4" placeholder="2026-12-15 | 스타벅스 | 5500 | 커피 | 신용카드"></textarea>
+      <span class="ledger-label" id="bulkHelp">날짜 | 항목명 | 금액 | 카테고리 | 결제수단</span>
+    </div>
+    <button type="button" class="btn-primary" onclick="previewBulk()">미리보기</button>
+    <p class="ledger-label" id="bulkStatus" role="status" aria-live="polite"></p>
+    <div id="bulkRows" onchange="refreshBulkRows(event)"></div>
+    <button type="button" class="btn-primary btn-save" id="bulkSave" onclick="saveBulk()" hidden>선택한 거래 저장</button>
+  </div>
+</dialog>
+
 <script>
 'use strict';
 
@@ -557,6 +617,8 @@ var entryMode = 'expense';
 var editingId = null; // null이면 새 항목 추가, 값이 있으면 해당 id의 항목을 수정 중
 var editingRule = null, ruleFocus = null;
 var allowanceWho = null, allowanceFocus = null;
+var planEditor = null, planFocus = null;
+var bulk = null, bulkFocus = null;
 var selectedCat = null;
 var catsExpanded = false; // 지출 시트에서 "더보기"를 눌렀는지. 시트를 새로 열 때 접힘
 var selectedPay = null;
@@ -610,9 +672,9 @@ function bucket(d, l){ return isCommon(l) ? d : d.ledgers[l]; }      // expenses
 function catsOf(d, l){ return isCommon(l) ? d.cats.list : d.ledgers[l].cats; }
 // 비상금·여행통장: 입금과 출금을 직접 기록하는 통장. 잔액은 누적(월 단위로 리셋하지 않음)이고 결제수단·카드는 없음
 function isFund(l){ return l === 'emergency' || l === 'travel'; }
-function expWord(l){ return isFund(l) ? '출금' : '지출'; }
-function incWord(l){ return isFund(l) ? '입금' : '수입'; }
-function supportsIncome(l){ return l !== 'event'; }
+function expWord(l){ return isFund(l) || (l === 'event' && D.v2['eventcutover:main']) ? '출금' : '지출'; }
+function incWord(l){ return planFund(l) ? '입금' : '수입'; }
+function supportsIncome(l){ return l !== 'event' || !!D.v2['eventcutover:main']; }
 function supportsPay(l){ return l === 'common' || l === 'yj' || l === 'jh'; } // 결제수단: 공통통장 + 개인 장부 (경조사·비상금·여행 제외)
 function supportsCards(l){ return l === 'yj' || l === 'jh'; }  // 카드 이름·실적: 개인 장부만
 function lastPayKey(l){ return isCommon(l) ? LAST_PAY_KEY : LAST_PAY_KEY + '_' + l; } // 공통은 예전 키 그대로
@@ -748,6 +810,16 @@ function applyOp(d, op){
       else delete d.v2[key];
     }
   }
+  else if(op.t === 'expenseBatch'){
+    var skipped = 0;
+    op.entries.forEach(function(e){
+      var expenses = bucket(d,l).expenses;
+      if(expenses.some(function(old){ return old.id === e.item.id; })) return;
+      if(!e.allowDuplicate && expenses.some(function(old){ return old.id !== e.item.id && bulkIdentity(old) === bulkIdentity(e.item); })) skipped++;
+      else applyOp(d,{t:'ex',l:l,item:e.item});
+    });
+    return skipped;
+  }
   else if(op.t === 'exDel'){
     b = bucket(d, l); b.expenses = b.expenses.filter(function(x){ return x.id !== op.id; });
     if(isCommon(l)) delete d.v2['expense:' + op.id];
@@ -755,6 +827,16 @@ function applyOp(d, op){
   }
   else if(op.t === 'allowance' && supportsCards(l)) d.v2['allowance:' + l] = op.setting;
   else if(op.t === 'allowanceCats' && supportsCards(l)) d.v2['allowancecats:' + l + ':' + op.month] = {cats:op.cats};
+  else if(op.t === 'planBase' && supportsCards(l)) d.v2['planbase:' + l + ':' + op.month] = {amounts:op.amounts};
+  else if(op.t === 'planMonth') freezePlanMonth(d,op.month);
+  else if(op.t === 'planEdit' && supportsCards(l)){
+    var revised = revisedPlan(d,l,op.month,op.amounts);
+    if(revised) d.v2[monthPlanKey(l,op.month)] = revised;
+  }
+  else if(op.t === 'planActual' && supportsCards(l)) applyPlanActual(d,op);
+  else if(op.t === 'eventCutover' && !d.v2['eventcutover:main']) d.v2['eventcutover:main'] = op.anchor;
+  else if(op.t === 'eventAnchor') d.v2['eventanchor:' + op.anchor.date] = op.anchor;
+  else if(op.t === 'fundPause') d.v2['fundpause:' + op.month] = {paused:op.paused};
   else if(op.t === 'recurring') d.v2['rule:' + op.rule.id + ':' + op.rule.from] = op.rule;
   else if(op.t === 'refund'){
     var item = d.expenses.find(function(x){ return x.id === op.id; });
@@ -881,27 +963,27 @@ function runFlush(){
   setSyncIndicator('<span class="dot"></span>구글시트에 업로드 중...');
   function upload(retriesLeft){
     return fetchRemote().then(function(base){
-      changes.forEach(function(op){ applyOp(base, op); });
+      var skipped = changes.reduce(function(n,op){ return n + (applyOp(base, op) || 0); },0);
       base._savedAt = Date.now();
       return postRemote(base).then(function(rev){
         base._rev = rev;
-        return base;
+        return { base:base, skipped:skipped };
       }, function(e){
         if(e.message === 'conflict' && retriesLeft > 0) return upload(retriesLeft - 1);
         throw e;
       });
     });
   }
-  return upload(MAX_CONFLICT_RETRIES).then(function(base){
+  return upload(MAX_CONFLICT_RETRIES).then(function(result){
     pending = pending.slice(changes.length);
-    D = base;
+    D = result.base;
     pending.forEach(function(op){ applyOp(D, op); }); // 올리는 동안 새로 쌓인 변경은 화면에 계속 보이게 다시 적용
     localStorage.setItem(SYNCED_KEY, '1');
     localStorage.setItem('lc_last_push_at', String(Date.now()));
     save();
     renderAll();
     renderSyncStatus();
-    setSyncIndicator('구글시트에 저장했어요', true);
+    setSyncIndicator(result.skipped ? '다른 기기에 이미 등록된 지출 ' + result.skipped + '건은 건너뛰었어요' : '구글시트에 저장했어요', true);
   }).catch(function(e){
     setSyncIndicator(syncErrorText(e), true);
     renderSyncStatus();
@@ -1000,6 +1082,8 @@ function renderAll(){
   el('monthLabel').textContent = monthLabel(viewMonth);
   renderLedger();
   renderSharedPlan();
+  renderPlanPanel();
+  el('bulkOpen').hidden = !supportsPay(curLedger());
   renderDonut();
   renderFilterChips();
   renderPayChips();
@@ -1285,6 +1369,392 @@ function confirmRefund(id, undo){
   if(confirm(promptText)) commit({t:'refund', id:id, payer:shared.payer, amount:e.amount, date:undo ? '' : todayStr()});
 }
 
+// ── 월별 개인 자금 계획 ────────────────────────────────────────────────
+var PLAN_LABELS = {salary:'월급', shared:'공동생활비', allowance:'개인용돈', saving:'적금', housing:'청약',
+  event:'경조사통장', emergency:'비상금통장', travel:'여행통장', isa:'ISA 투자'};
+var PLAN_EDITABLE = ['salary','saving','housing','event','emergency','travel','isa'];
+var PLAN_SAVINGS = ['saving','housing','event','emergency','travel','isa'];
+
+function effectivePlanSetting(d,prefix,month){
+  var key = Object.keys(d.v2).filter(function(k){ return k.startsWith(prefix) && k.slice(prefix.length) <= month; }).sort().pop();
+  return key ? d.v2[key] : null;
+}
+
+function monthPlanKey(who,month){ return 'planmonth:' + who + ':' + month; }
+function actualPlanKey(who,month,item){ return 'planactual:' + who + ':' + month + ':' + item; }
+function planFund(item){ return item === 'event' || isFund(item); }
+function monthEnd(month){ return month + '-' + daysInMonth(month); }
+
+function eventAnchor(d,date){
+  var cut = d.v2['eventcutover:main'];
+  if(!cut || cut.date > date) return null;
+  var adjustment = effectivePlanSetting(d,'eventanchor:',date);
+  return adjustment && adjustment.date >= cut.date ? adjustment : cut;
+}
+
+function balanceThrough(d,ledger,date){
+  var entries = d.ledgers[ledger];
+  var anchor = ledger === 'event' ? eventAnchor(d,date) : null;
+  if(ledger === 'event' && !anchor) return null;
+  function count(list){ return sumAmount(list.filter(function(e){ return e.date <= date && (!anchor || e.date > anchor.date); })); }
+  return (anchor ? anchor.balance : 0) + count(entries.income) - count(entries.expenses);
+}
+
+function fundPlanNeed(d,month,ledger){
+  var previousEnd = new Date(Number(month.slice(0,4)), Number(month.slice(5)) - 1, 0);
+  var date = ym(previousEnd) + '-' + previousEnd.getDate();
+  var start = d.v2['eventcutover:main'];
+  var target = ledger === 'event' ? d.eventCfg.target : d.goals.emergency;
+  if(ledger === 'emergency'){
+    var control = effectivePlanSetting(d,'fundpause:',month);
+    if(!control || control.paused) return 0;
+  }
+  var balance = balanceThrough(d,ledger,date);
+  if(balance === null && start && start.date.slice(0,7) === month) balance = start.balance;
+  return balance === null || target <= 0 ? 0 : Math.max(0,target-balance);
+}
+
+function planAllocation(need,yj,jh){
+  var total = Math.min(need,yj+jh);
+  var left = Math.min(yj,Math.max(total-jh,Math.ceil(total/2)));
+  return [left,total-left];
+}
+
+function monthPlanDrafts(d,month){
+  var people = ['yj','jh'];
+  var drafts = people.map(function(who){
+    var saved = d.v2[monthPlanKey(who,month)];
+    var defaults = effectivePlanSetting(d,'planbase:' + who + ':',month);
+    return { saved:saved, amounts:saved ? saved.amounts : defaults && defaults.amounts };
+  });
+  var result = {};
+  people.forEach(function(who,i){
+    var current = drafts[i];
+    if(current.saved) result[who] = current.saved;
+    else if(current.amounts) result[who] = {amounts:Object.assign({},current.amounts)};
+  });
+  ['event','emergency'].forEach(function(ledger){
+    var need = fundPlanNeed(d,month,ledger);
+    var paid = people.map(function(who,i){ return drafts[i].saved ? result[who].amounts[ledger] : 0; });
+    var caps = people.map(function(who,i){
+      if(!result[who] || drafts[i].saved) return 0;
+      var limits = drafts[i].amounts;
+      var cap = limits[ledger] == null && ledger === 'event' ? d.eventCfg.each : limits[ledger] || 0;
+      var max = limits.isa;
+      var event = ledger === 'emergency' ? result[who].amounts.event : 0;
+      return max == null ? cap : Math.min(cap,Math.max(0,max-event));
+    });
+    var allocations = planAllocation(Math.max(0,need-paid[0]-paid[1]),caps[0],caps[1]);
+    people.forEach(function(who,i){
+      if(result[who] && !drafts[i].saved) result[who].amounts[ledger] = allocations[i];
+    });
+  });
+  return result;
+}
+
+function freezePlanMonth(d,month){
+  var drafts = monthPlanDrafts(d,month);
+  Object.keys(drafts).forEach(function(who){
+    var key = monthPlanKey(who,month);
+    if(!d.v2[key]) d.v2[key] = drafts[who];
+  });
+}
+
+function revisedPlan(d,who,month,amounts){
+  var next = Object.assign({},amounts);
+  var old = d.v2[monthPlanKey(who,month)];
+  var other = d.v2[monthPlanKey(who === 'yj' ? 'jh' : 'yj',month)];
+  ['event','emergency'].forEach(function(ledger){
+    if(old && next[ledger] === old.amounts[ledger]) return;
+    var limit = Math.max(0,fundPlanNeed(d,month,ledger) - (other ? other.amounts[ledger] : 0));
+    next[ledger] = Math.min(next[ledger] || 0,limit);
+  });
+  if(next.isa != null && next.event + next.emergency > next.isa) return null;
+  return {amounts:next};
+}
+
+function planGoal(d,who,month,item,plan){
+  if(item === 'shared'){
+    var deposit = effDeposit(month,d);
+    return deposit ? deposit[who] : null;
+  }
+  if(item === 'allowance') return MONTHLY_ALLOWANCE;
+  var amounts = plan.amounts;
+  if(item === 'isa') return amounts.isa == null ? null : Math.max(0,amounts.isa - amounts.event - amounts.emergency);
+  return amounts[item];
+}
+
+function planSource(who,item){
+  if(planFund(item)) return {l:item,type:'income'};
+  return {l:who,type:item === 'salary' ? 'income' : 'expenses'};
+}
+
+function planGeneratedId(who,month,item){ return 'plan-' + who + '-' + month + '-' + item; }
+
+function availablePlanTransactions(d,who,month,item){
+  var source = planSource(who,item);
+  var own = actualPlanKey(who,month,item);
+  var used = new Set();
+  Object.keys(d.v2).forEach(function(key){
+    if(!key.startsWith('planactual:') || key === own) return;
+    var ref = d.v2[key], parts = key.split(':');
+    var other = planSource(parts[1],parts[3]);
+    if(other.l === source.l && other.type === source.type) (ref.ids || []).forEach(function(id){ used.add(id); });
+  });
+  return d.ledgers[source.l][source.type].filter(function(e){
+    return e.date.slice(0,7) === month && !used.has(e.id) && !String(e.id).startsWith('plan-');
+  }).sort(byDateDesc);
+}
+
+function recordedPlanAmount(d,who,month,item){
+  var recorded = d.v2[actualPlanKey(who,month,item)];
+  if(!recorded) return 0;
+  if(recorded.mode === 'manual' && !planFund(item)) return recorded.amount;
+  var source = planSource(who,item);
+  return sumAmount(d.ledgers[source.l][source.type].filter(function(e){
+    return e.date.slice(0,7) === month && recorded.ids.includes(e.id);
+  }));
+}
+
+function applyPlanActual(d,op){
+  var item = op.item, who = op.l, month = op.month;
+  var key = actualPlanKey(who,month,item), id = planGeneratedId(who,month,item);
+  var actual = op.actual;
+  if(actual.mode === 'manual'){
+    if(planFund(item)){
+      var cut = d.v2['eventcutover:main'];
+      if(actual.amount > 0 && item === 'event' && (!cut || actual.date <= cut.date)) return;
+      var ledger = d.ledgers[item];
+      if(actual.amount > 0) upsert(ledger.income,{id:id,date:actual.date,amount:actual.amount,name:LEDGER_NAMES[who] + ' ' + PLAN_LABELS[item] + ' 입금'});
+      else ledger.income = ledger.income.filter(function(e){ return e.id !== id; });
+      d.v2[key] = {mode:'manual',amount:actual.amount,date:actual.date,ids:actual.amount > 0 ? [id] : []};
+    } else d.v2[key] = {mode:'manual',amount:actual.amount,date:actual.date,ids:[]};
+    return;
+  }
+  var available = new Set(availablePlanTransactions(d,who,month,item).map(function(e){ return e.id; }));
+  var ids = actual.ids.filter(function(id){ return available.has(id); });
+  // 다른 기기가 먼저 연결한 거래는 그 연결을 유지한다.
+  if(ids.length !== actual.ids.length) return;
+  if(planFund(item)) d.ledgers[item].income = d.ledgers[item].income.filter(function(e){ return e.id !== id; });
+  d.v2[key] = {mode:'linked',ids:ids};
+}
+
+
+function renderPlanPanel(){
+  var who = curLedger();
+  var show = supportsCards(who);
+  el('moneyPlan').hidden = !show;
+  if(!show) return;
+  var month = viewMonth;
+  var saved = D.v2[monthPlanKey(who,month)];
+  var plan = saved || monthPlanDrafts(D,month)[who];
+  var rows = el('planRows');
+  var reminders = el('planReminders');
+  reminders.innerHTML = '';
+  el('planItems').hidden = !plan;
+  if(!plan){
+    el('planSummary').textContent = '이 달부터 이어갈 기본 계획을 설정해주세요.';
+    rows.innerHTML = '';
+    return;
+  }
+  if(!saved && month === ym(new Date()) && (!gasUrl() || localStorage.getItem(SYNCED_KEY))){
+    Promise.resolve().then(function(){
+      if(viewMonth === month && curLedger() === who && !D.v2[monthPlanKey(who,month)] && monthPlanDrafts(D,month)[who]){
+        commit({t:'planMonth',month:month});
+      }
+    });
+  }
+  var counts = {open:0,partial:0,done:0};
+  var missing = [];
+  rows.innerHTML = Object.keys(PLAN_LABELS).map(function(item){
+    var goal = planGoal(D,who,month,item,plan);
+    var actual = recordedPlanAmount(D,who,month,item);
+    var status = goal == null ? '목표 미설정' : (goal === 0 ? '예정 없음' : '미완료');
+    if(goal > 0){
+      if(actual >= goal){ counts.done++; status = '완료'; }
+      else if(actual > 0){ counts.partial++; status = '진행 중'; }
+      else counts.open++;
+      if(actual < goal && PLAN_SAVINGS.includes(item)){
+        missing.push(item === 'isa' && !actual ? '아직 이번 달 ISA에 투자하지 않았어요.' :
+          PLAN_LABELS[item] + ' ' + fmtWon(goal-actual) + (actual ? ' 남았어요.' : ' 이행 예정이에요.'));
+      }
+    }
+    return '<div class="shared-row plan-row"><div><strong>' + PLAN_LABELS[item] + '</strong><small class="num">예정 ' +
+      (goal == null ? '—' : fmtWon(goal)) + ' · 실제 ' + fmtWon(actual) + ' · ' + status +
+      '</small></div><button type="button" class="shared-action" data-item="' + item +
+      '" onclick="openPlanActual(curLedger(),this.dataset.item)">이행 기록</button></div>';
+  }).join('') + '<button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),true)">이 달 계획 수정</button>' +
+    (!saved ? '<button type="button" class="shared-action" onclick="commit({t:\'planMonth\',month:viewMonth})">이 달 계획 확정</button>' : '');
+  el('planSummary').textContent = (saved ? '' : '미리보기 · ') + '완료 ' + counts.done + '건 · 진행 중 ' + counts.partial + '건 · 미완료 ' + counts.open + '건';
+  if(missing.length){
+    var first = missing.findIndex(function(line){ return line.includes('ISA'); });
+    if(first > 0) missing.unshift(missing.splice(first,1)[0]);
+    reminders.innerHTML = '<p class="plan-reminder">' + escapeHtml(missing[0]) + '</p>' +
+      (missing.length > 1 ? '<details class="shared-details"><summary>미완료 투자·저축 ' + (missing.length-1) + '건 더 보기</summary>' +
+        missing.slice(1).map(function(line){ return '<p class="plan-reminder">' + escapeHtml(line) + '</p>'; }).join('') + '</details>' : '');
+  }
+}
+
+function showPlanDialog(title){
+  el('planEditorTitle').textContent = title;
+  planFocus = document.activeElement;
+  el('planOverlay').classList.add('open');
+  el('planOverlay').showModal();
+}
+
+function closePlanDialog(){
+  el('planOverlay').close();
+  el('planOverlay').classList.remove('open');
+  planEditor = null;
+  if(planFocus && planFocus.isConnected) planFocus.focus();
+  planFocus = null;
+}
+
+function openPlanEditor(who,single){
+  if(!supportsCards(who) || !canEdit()) return;
+  var month = viewMonth;
+  var base = effectivePlanSetting(D,'planbase:' + who + ':',month);
+  var snapshot = single ? monthPlanDrafts(D,month)[who] : base;
+  planEditor = { who:who, month:month, kind: single ? 'month' : 'base' };
+  el('planEditorFields').innerHTML = '<div class="field"><label for="fPlanMonth">' + (single ? '대상월' : '기본 계획 적용월') +
+    '</label><input id="fPlanMonth" type="month" required value="' + attr(month) + '"' + (single ? ' readonly' : ' onchange="fillPlanAmounts()"') +
+    '></div><div class="plan-amounts">' + PLAN_EDITABLE.map(function(item){
+      var label = item === 'isa' ? 'ISA 최대 배정액' :
+        (!single && (item === 'event' || item === 'emergency') ? PLAN_LABELS[item] + ' 월 상한' : PLAN_LABELS[item]);
+      return '<div class="field"><label for="fPlan' + item + '">' + label +
+        '</label><input id="fPlan' + item + '" type="number" min="0" step="1" inputmode="numeric"></div>';
+    }).join('') + '</div><p class="ledger-label">공동생활비는 공통 입금 설정, 개인용돈은 월 30만 원을 적용해요.' +
+    (single ? '' : ' 경조사 상한을 비우면 기존 경조사 설정의 각자 입금액을 사용해요.') + '</p>';
+  fillPlanAmounts(snapshot);
+  showPlanDialog(LEDGER_NAMES[who] + (single ? ' 이 달 계획 수정' : ' 기본 자금 계획'));
+}
+
+function fillPlanAmounts(snapshot){
+  var cfg = snapshot || effectivePlanSetting(D,'planbase:' + planEditor.who + ':',el('fPlanMonth').value);
+  PLAN_EDITABLE.forEach(function(item){
+    var value = cfg ? cfg.amounts[item] : null;
+    el('fPlan' + item).value = value == null ? '' : value;
+  });
+}
+
+function openPlanActual(who,item){
+  if(!supportsCards(who) || !canEdit()) return;
+  var month = viewMonth, saved = D.v2[actualPlanKey(who,month,item)];
+  var candidates = item === 'allowance' ? [] : availablePlanTransactions(D,who,month,item);
+  var mode = saved ? saved.mode : candidates.length ? 'linked' : 'manual';
+  var currentDate = todayStr();
+  var date = saved && saved.date ? saved.date : currentDate.slice(0,7) === month ? currentDate : monthEnd(month);
+  planEditor = { who:who, month:month, item:item, kind:'actual' };
+  el('planEditorFields').innerHTML = '<div class="field"><label for="fActualMode">이행 기록 방법</label><select id="fActualMode" onchange="togglePlanActualMode()">' +
+    (item === 'allowance' ? '' : optionHtml('linked','기존 거래 연결')) + optionHtml('manual','직접 확인한 합계') + '</select></div>' +
+    '<div class="field" id="planActualLinks">' + (candidates.length ? candidates.map(function(e){
+      var checked = saved && saved.mode === 'linked' && saved.ids.includes(e.id);
+      return '<label class="checkbox-label"><input type="checkbox" value="' + attr(e.id) + '"' + (checked ? ' checked' : '') + '>' +
+        escapeHtml(e.date) + ' · ' + escapeHtml(e.name || PLAN_LABELS[item]) + ' · ' + fmtWon(e.amount) + '</label>';
+    }).join('') : '<span class="ledger-label">이 달에 연결할 거래가 없어요.</span>') + '</div>' +
+    '<div id="planActualManual"><div class="field"><label for="fActualAmount">확인한 합계</label><input id="fActualAmount" type="number" min="0" step="1" inputmode="numeric" value="' +
+    (saved && saved.mode === 'manual' ? saved.amount : 0) + '"></div><div class="field"><label for="fActualDate">확인 날짜</label><input id="fActualDate" type="date" min="' +
+    month + '-01" max="' + monthEnd(month) + '" value="' + date + '"></div>' +
+    (planFund(item) ? '<p class="ledger-label">직접 확인하면 이 통장에 입금 한 건이 반영돼요. 이미 등록된 입금은 기존 거래를 연결하세요.</p>' : '') +
+    '<p class="ledger-label">확인을 취소하려면 금액을 0원으로 저장하세요.</p></div>';
+  el('fActualMode').value = mode;
+  togglePlanActualMode();
+  showPlanDialog(monthLabel(month) + ' ' + PLAN_LABELS[item] + ' 이행 기록');
+}
+
+function togglePlanActualMode(){
+  var manual = el('fActualMode').value === 'manual';
+  el('planActualLinks').style.display = manual ? 'none' : 'flex';
+  el('planActualManual').hidden = !manual;
+  el('fActualAmount').disabled = el('fActualDate').disabled = !manual;
+}
+
+function savePlanDialog(event){
+  event.preventDefault();
+  var ed = planEditor;
+  if(!ed) return;
+  var op;
+  if(ed.kind === 'actual'){
+    var mode = el('fActualMode').value;
+    var amount = Number(el('fActualAmount').value);
+    var date = el('fActualDate').value;
+    if(mode === 'manual'){
+      if(!Number.isSafeInteger(amount) || amount < 0 || date.slice(0,7) !== ed.month){
+        alert('확인 금액과 이 달의 날짜를 입력해주세요.');
+        return;
+      }
+      if(amount > 0 && ed.item === 'event'){
+        var cut = D.v2['eventcutover:main'];
+        if(!cut || date <= cut.date){ alert('설정에서 경조사통장의 실제 입금 기록을 시작하고 기준일 이후 날짜를 입력해주세요.'); return; }
+      }
+    }
+    var ids = Array.from(el('planActualLinks').querySelectorAll('input:checked'),function(input){ return input.value; });
+    var prior = D.v2[actualPlanKey(ed.who,ed.month,ed.item)];
+    if(mode === 'linked' && planFund(ed.item) && prior && prior.mode === 'manual' && prior.amount > 0 &&
+       !confirm('직접 확인으로 만든 입금 기록을 연결한 거래로 바꿀까요?')) return;
+    op = {t:'planActual',l:ed.who,month:ed.month,item:ed.item,actual:{mode:mode,amount:amount,date:date,ids:ids}};
+  } else {
+    var month = el('fPlanMonth').value;
+    var amounts = {};
+    PLAN_EDITABLE.forEach(function(item){
+      var value = el('fPlan' + item).value;
+      amounts[item] = value === '' && !(ed.kind === 'month' && (item === 'event' || item === 'emergency')) ? null : Number(value);
+    });
+    if(!validAllowanceMonth(month) || Object.values(amounts).some(function(a){ return a != null && (!Number.isSafeInteger(a) || a < 0); })){
+      alert('적용월과 0원 이상의 예정 금액을 확인해주세요.');
+      return;
+    }
+    if(ed.kind === 'month'){
+      var revised = revisedPlan(D,ed.who,month,amounts);
+      if(!revised){ alert('경조사·비상금 입금액 합계가 ISA 최대 배정액보다 커요.'); return; }
+      if((revised.amounts.event !== amounts.event || revised.amounts.emergency !== amounts.emergency) &&
+         !confirm('통장 목표와 상대의 입금 예정액을 반영하면 경조사 ' + fmtWon(revised.amounts.event) +
+           ', 비상금 ' + fmtWon(revised.amounts.emergency) + '을 입금할 수 있어요. 이 금액으로 저장할까요?')) return;
+      op = {t:'planEdit',l:ed.who,month:month,amounts:revised.amounts};
+    } else op = {t:'planBase',l:ed.who,month:month,amounts:amounts};
+  }
+  if(commit(op)) closePlanDialog();
+}
+
+function startEventActual(){
+  if(!canEdit() || D.v2['eventcutover:main']) return;
+  if(!D.eventCfg.target){ alert('먼저 경조사통장의 목표 금액을 저장해주세요.'); return; }
+  var v = prompt('경조사통장의 오늘 실제 잔액(원)을 입력해주세요');
+  if(v == null) return;
+  if(!/^\d[\d,]*$/.test(v.trim()) || !Number.isSafeInteger(rawAmount(v))){ alert('실제 잔액을 숫자로 입력해주세요.'); return; }
+  var date = todayStr(), balance = rawAmount(v);
+  if(confirm(date + ' 실제 잔액 ' + fmtWon(balance) + '을 기준으로 시작할까요? 이 날짜 이후의 입금과 출금만 더해져요.')){
+    commit({t:'eventCutover',anchor:{date:date,balance:balance}});
+  }
+}
+
+function renderActualEventCard(card){
+  var actual = balanceThrough(D,'event',monthEnd(viewMonth));
+  var target = D.eventCfg.target;
+  var pct = target > 0 ? Math.min(100,Math.max(0,actual/target*100)) : 0;
+  var anchor = eventAnchor(D,monthEnd(viewMonth));
+  card.innerHTML = '<div class="ledger-label">경조사통장 실제 잔액</div><div class="ledger-amt num">' + fmtWon(actual) + '</div>' +
+    '<div class="ledger-label num">목표 ' + fmtWon(target) + ' · 부족액 ' + fmtWon(Math.max(0,target-actual)) + '</div>' +
+    '<div class="ledger-track" aria-hidden="true"><div class="ledger-fill" style="width:' + pct + '%;background:var(--accent)"></div></div>' +
+    '<div class="ledger-label num">실제 잔액 기준일 ' + escapeHtml(anchor.date) + '</div>';
+}
+
+function renderFundPause(){
+  var month = ym(new Date());
+  var current = effectivePlanSetting(D,'fundpause:',month);
+  var paused = !current || current.paused;
+  var next = effectivePlanSetting(D,'fundpause:',nextYm(month));
+  el('fundPauseHint').textContent = '현재 비상금 적립 ' + (paused ? '중단' : '사용 중') +
+    (next && next.paused !== paused ? ' · 다음 달부터 ' + (next.paused ? '중단' : '재개') : '');
+  el('fundPauseButton').textContent = !next || next.paused ? '다음 달부터 적립 재개' : '다음 달부터 적립 중단';
+}
+
+function toggleFundPause(){
+  var month = nextYm(ym(new Date()));
+  var current = effectivePlanSetting(D,'fundpause:',month);
+  commit({t:'fundPause',month:month,paused:!!(current && !current.paused)});
+}
+
 // ── 개인 용돈 ───────────────────────────────────────────────────────────
 function allowanceExpenseKey(who,id){ return 'allowanceexpense:' + who + ':' + id; }
 
@@ -1477,6 +1947,7 @@ function cardPerfHtml(who){
 function renderEventCard(){
   var card = el('ledgerCard');
   var c = D.eventCfg;
+  if(D.v2['eventcutover:main'] && viewMonth >= D.v2['eventcutover:main'].date.slice(0,7)){ renderActualEventCard(card); return; }
   if(!c.target || !c.anchor.date){
     card.innerHTML =
       '<div class="ledger-label">경조사통장 목표 금액이 아직 없어요</div>' +
@@ -1795,7 +2266,7 @@ function setEntryMode(mode){
   var inW = incWord(l), exW = expWord(l);
   el('addSheetTitle').textContent = (isIncome ? inW : exW) + (isEditing ? ' 수정' : ' 추가');
   el('expenseModeBtn').textContent = exW;
-  el('incomeModeBtn').textContent = isFund(l) ? inW : (l === 'common' ? '수입 (앱테크 등)' : '수입 (월급 등)');
+  el('incomeModeBtn').textContent = planFund(l) ? inW : (l === 'common' ? '수입 (앱테크 등)' : '수입 (월급 등)');
   el('fNameLabel').textContent = isIncome ? (isFund(l) ? '메모 (선택)' : '출처 (선택)') : '항목명';
   el('fName').placeholder = isIncome ? (isFund(l) ? '예: 처음 가지고 있던 금액' : l === 'common' ? '예: 캐시워크, 오늘의집 적립' : '예: 10월 월급') : (isFund(l) ? '예: 제주 항공권' : '예: 이마트 장보기');
   el('catField').style.display = isIncome ? 'none' : 'flex';
@@ -1945,10 +2416,167 @@ function saveEntry(){
   if(supportsPay(l) && op.t === 'ex' && selectedPay) localStorage.setItem(lastPayKey(l), selectedPay);
   closeAddSheet();
   // 경조사통장은 "실제 잔액으로 맞추기"를 한 기준일까지의 지출을 이미 잔액에 반영된 것으로 봄
-  var anchor = D.eventCfg.anchor.date;
-  if(l === 'event' && op.t === 'ex' && anchor && date <= anchor){
+  var latestEventAnchor = eventAnchor(D, todayStr());
+  var anchor = latestEventAnchor ? latestEventAnchor.date : D.eventCfg.anchor.date;
+  if(l === 'event' && anchor && date <= anchor){
     alert('기준일(' + anchor + ') 이전 날짜의 지출이라 잔액 계산에는 반영되지 않아요. 목록에는 남아 있어요.');
   }
+}
+
+// ── 거래 일괄 등록 ──────────────────────────────────────────────────────
+function bulkIdentity(e){
+  return [e.date,normName(e.name),Number(e.amount)].join('|');
+}
+
+function bulkDate(date){
+  if(!/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(date)) return false;
+  return Number(date.slice(8)) <= daysInMonth(date.slice(0,7));
+}
+
+function readBulkText(text){
+  return text.split(/\r?\n/).filter(function(line){ return line.trim(); }).map(function(line){
+    var cells = line.split('|').map(function(c){ return c.trim(); });
+    return { cells:cells, format:cells.length <= 6 };
+  });
+}
+
+function bulkTransaction(raw,ledger,d){
+  var amount = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(raw.amount) ? Number(raw.amount.replaceAll(',','')) : 0;
+  var errors = [];
+  if(!bulkDate(raw.date)) errors.push('날짜');
+  if(!raw.name || raw.name.length > 120 || raw.name.trimStart().startsWith('=')) errors.push('항목명');
+  if(!Number.isSafeInteger(amount) || amount <= 0) errors.push('금액');
+  if(!catsOf(d,ledger).includes(raw.cat)) errors.push('카테고리');
+  if(!PAYS.includes(raw.pay)) errors.push('결제수단');
+  if(raw.card && (!supportsCards(ledger) || raw.pay !== '신용카드' ||
+      !d.ledgers[ledger].cards.some(function(c){ return c.id === raw.card; }))) errors.push('카드');
+  var item = {date:raw.date,name:raw.name,amount:amount,cat:raw.cat,pay:raw.pay};
+  if(isCommon(ledger)) item.sub = '';
+  else item.card = raw.card || '';
+  return {item:item, errors:errors};
+}
+
+function bulkCardSelection(ledger,name){
+  if(!name) return '';
+  if(!supportsCards(ledger)) return '?';
+  var matches = D.ledgers[ledger].cards.filter(function(c){ return normName(c.name) === normName(name); });
+  return matches.length === 1 ? matches[0].id : '?';
+}
+
+function openBulk(){
+  var ledger = curLedger();
+  if(!supportsPay(ledger) || !canEdit()) return;
+  bulk = {ledger:ledger, rows:[]};
+  bulkFocus = document.activeElement;
+  el('fBulkText').value = '';
+  el('bulkStatus').textContent = '';
+  el('bulkRows').innerHTML = '';
+  el('bulkSave').hidden = true;
+  el('bulkHelp').textContent = '날짜 | 항목명 | 금액 | 카테고리 | 결제수단' + (supportsCards(ledger) ? ' | 카드명 (선택)' : '');
+  el('bulkOverlay').classList.add('open');
+  el('bulkOverlay').showModal();
+  el('fBulkText').focus();
+}
+
+function closeBulk(){
+  el('bulkOverlay').close();
+  el('bulkOverlay').classList.remove('open');
+  bulk = null;
+  if(bulkFocus && bulkFocus.isConnected) bulkFocus.focus();
+  bulkFocus = null;
+}
+
+function previewBulk(){
+  if(!bulk) return;
+  var ledger = bulk.ledger;
+  var before = bucket(D,ledger).expenses;
+  var seen = new Set(before.map(bulkIdentity));
+  var list = readBulkText(el('fBulkText').value);
+  var categories = catsOf(D,ledger);
+  var cards = supportsCards(ledger) ? D.ledgers[ledger].cards : [];
+  bulk.rows = list.map(function(row){
+    return { parsed:row, id:uid(), approved:'' };
+  });
+  el('bulkRows').innerHTML = bulk.rows.map(function(row,i){
+    var cells = row.parsed.cells;
+    var raw = {date:cells[0] || '',name:cells[1] || '',amount:cells[2] || '',cat:cells[3] || '',pay:cells[4] || '',card:bulkCardSelection(ledger,cells[5])};
+    var checked = bulkTransaction(raw,ledger,D);
+    var key = bulkIdentity(checked.item);
+    var duplicate = seen.has(key);
+    if(!checked.errors.length) seen.add(key);
+    function input(key,label,value,hint){
+      return '<label class="field">' + label + '<input aria-label="' + label + '" data-v="' + key +
+        '" value="' + attr(value) + '"' + (hint ? ' inputmode="' + hint + '"' : '') + '></label>';
+    }
+    function select(key,label,items,selected){
+      var options = [optionHtml('', '선택 안 함')].concat(items);
+      if(selected && !items.some(function(option){ return option.startsWith('<option value="' + attr(selected) + '"'); })){
+        options.push(optionHtml(selected,selected === '?' ? '등록 카드를 다시 선택해주세요' : selected + ' (미등록)'));
+      }
+      return '<label class="field">' + label + '<select aria-label="' + label + '" data-v="' + key + '" data-initial="' + attr(selected) + '">' +
+        options.join('') + '</select></label>';
+    }
+    return '<fieldset class="bulk-row" data-index="' + i + '"><legend>거래 ' + (i+1) + '</legend>' +
+      '<label class="checkbox-label"><input type="checkbox" data-pick' + (!duplicate && !checked.errors.length && row.parsed.format ? ' checked' : '') + '> 저장에 포함</label>' +
+      '<div class="bulk-fields">' + input('date','날짜',raw.date) + input('name','항목명',raw.name) +
+      input('amount','금액',raw.amount,'numeric') + select('cat','카테고리',categories.map(function(x){ return optionHtml(x,x); }),raw.cat) +
+      select('pay','결제수단',PAYS.map(function(x){ return optionHtml(x,x); }),raw.pay) +
+      (supportsCards(ledger) ? select('card','카드',cards.map(function(c){ return optionHtml(c.id,c.name); }),raw.card) : '') + '</div>' +
+      (!row.parsed.format ? '<p class="ledger-label">6개를 넘는 열은 원문에서 정리한 뒤 다시 미리보기를 눌러주세요.</p>' : '') +
+      (raw.card && !supportsCards(ledger) ? '<p class="ledger-label">공통 장부는 입력 문자열의 카드명을 사용하지 않아요. 필요하면 개별 거래 수정에서 개인 카드를 지정해주세요.</p>' : '') +
+      '<p class="ledger-label" data-error></p></fieldset>';
+  }).join('');
+  el('bulkRows').querySelectorAll('[data-initial]').forEach(function(el){ el.value = el.dataset.initial; });
+  el('bulkSave').hidden = !list.length;
+  refreshBulkRows();
+}
+
+function refreshBulkRows(event){
+  if(!bulk) return [];
+  var ledger = bulk.ledger;
+  var seen = new Set(bucket(D,ledger).expenses.map(bulkIdentity));
+  var chosen = [];
+  var issues = 0, duplicates = 0;
+  el('bulkRows').querySelectorAll('[data-index]').forEach(function(field){
+    var row = bulk.rows[Number(field.dataset.index)];
+    var raw = {card:''};
+    field.querySelectorAll('[data-v]').forEach(function(node){ raw[node.dataset.v] = node.value.trim(); });
+    var card = field.querySelector('[data-v="card"]');
+    if(card && raw.pay !== '신용카드'){ card.value = ''; raw.card = ''; }
+    if(card) card.disabled = raw.pay !== '신용카드';
+    var checked = bulkTransaction(raw,ledger,D);
+    if(!row.parsed.format) checked.errors.push('열 개수');
+    var key = bulkIdentity(checked.item);
+    var duplicate = seen.has(key);
+    if(!checked.errors.length) seen.add(key);
+    var pick = field.querySelector('[data-pick]');
+    pick.disabled = checked.errors.length > 0;
+    if(pick.disabled){ pick.checked = false; issues++; }
+    if(duplicate && !pick.disabled){
+      duplicates++;
+      if(event && event.target === pick) row.approved = pick.checked ? key : '';
+      if(row.approved !== key) pick.checked = false;
+    }
+    field.querySelector('[data-error]').textContent = checked.errors.length ? checked.errors.join(' · ') + '을(를) 확인해주세요.' :
+      duplicate ? '중복 후보예요. 별개 거래라면 저장에 포함할 수 있어요.' : '';
+    if(pick.checked && !pick.disabled){
+      checked.item.id = row.id;
+      chosen.push({item:checked.item,allowDuplicate:duplicate && row.approved === key});
+    }
+  });
+  el('bulkStatus').textContent = bulk.rows.length ? '총 ' + bulk.rows.length + '건 · 선택 ' + chosen.length +
+    '건' + (duplicates ? ' · 중복 후보 ' + duplicates + '건' : '') + (issues ? ' · 수정 필요 ' + issues + '건' : '') : '미리볼 거래가 없어요.';
+  el('bulkSave').disabled = !chosen.length;
+  return chosen;
+}
+
+function saveBulk(){
+  var entries = refreshBulkRows();
+  if(!entries.length || !bulk) return;
+  var month = entries.map(function(e){ return e.item.date.slice(0,7); }).sort().pop();
+  viewMonth = month;
+  activeFilter = activePay = 'all';
+  if(commit({t:'expenseBatch',l:bulk.ledger,entries:entries})) closeBulk();
 }
 
 // ── 설정 탭 ─────────────────────────────────────────────────────────────
@@ -1985,6 +2613,12 @@ function renderDepositHint(){
 
 function renderEventHint(){
   var c = D.eventCfg;
+  var cut = D.v2['eventcutover:main'];
+  el('eventCutoverButton').hidden = !!cut;
+  if(cut){
+    el('evHint').textContent = cut.date + '부터 실제 입금·출금으로 잔액을 계산해요.';
+    return;
+  }
   el('evHint').textContent = c.anchor.date
     ? ('기준일 ' + c.anchor.date + ' · 그날 실제 잔액 ' + c.anchor.balance.toLocaleString() + '원부터 계산해요. 잔액이 실제 통장과 다르면 "실제 잔액으로 맞추기"를 누르세요')
     : '목표 금액을 저장하면 오늘부터 계산을 시작해요';
@@ -1994,6 +2628,7 @@ function renderSettingsLive(){
   renderSyncStatus();
   renderDepositHint();
   renderEventHint();
+  renderFundPause();
   renderCatSettingsLists();
   renderCardSettings();
 }
@@ -2032,7 +2667,8 @@ function reconcileEvent(){
   var n = rawAmount(v);
   if(!confirm('오늘(' + todayStr() + ') 실제 잔액 ' + fmtWon(n) + '으로 맞출까요?\n오늘까지의 지출은 이미 이 잔액에 반영된 것으로 보고, 내일부터 계산해요.')) return;
   var c = D.eventCfg;
-  commit({ t:'ev', cfg:{ target:c.target, each:c.each, anchor:{ date: todayStr(), balance: n } } });
+  if(D.v2['eventcutover:main']) commit({t:'eventAnchor',anchor:{date:todayStr(),balance:n}});
+  else commit({ t:'ev', cfg:{ target:c.target, each:c.each, anchor:{ date: todayStr(), balance: n } } });
 }
 
 function renderCatSettingsLists(){
