@@ -557,7 +557,7 @@
     <div class="sheet-title"><span id="bulkTitle">거래 일괄 등록</span><button type="button" class="shared-action" onclick="closeBulk()">닫기</button></div>
     <div class="field">
       <label for="fBulkText">지출 내역 붙여넣기 (한 줄에 한 건)</label>
-      <textarea id="fBulkText" rows="4" placeholder="2026-12-15 | 스타벅스 | 5500 | 커피 | 신용카드"></textarea>
+      <textarea id="fBulkText" rows="4" oninput="checkBulkText()" placeholder="2026-12-15 | 스타벅스 | 5500 | 커피 | 신용카드"></textarea>
       <span class="ledger-label" id="bulkHelp">날짜 | 항목명 | 금액 | 카테고리 | 결제수단</span>
     </div>
     <button type="button" class="btn-primary" onclick="previewBulk()">미리보기</button>
@@ -575,7 +575,8 @@ var DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzKKbZkEZL6T0I1NR
 var STORAGE_KEY = 'lc_data';
 var GAS_URL_KEY = 'lc_gas_url';
 var GAS_KEY_KEY = 'lc_gas_key';
-var PENDING_KEY = 'lc_pending';
+var PENDING_KEY = 'lc_pending_v2';
+var LEGACY_PENDING_KEY = 'lc_pending';
 var SYNCED_KEY = 'lc_synced';
 var LAST_PAY_KEY = 'lc_last_pay';
 
@@ -837,7 +838,18 @@ function applyOp(d, op){
   else if(op.t === 'eventCutover' && !d.v2['eventcutover:main']) d.v2['eventcutover:main'] = op.anchor;
   else if(op.t === 'eventAnchor') d.v2['eventanchor:' + op.anchor.date] = op.anchor;
   else if(op.t === 'fundPause') d.v2['fundpause:' + op.month] = {paused:op.paused};
-  else if(op.t === 'recurring') d.v2['rule:' + op.rule.id + ':' + op.rule.from] = op.rule;
+  else if(op.t === 'recurring'){
+    var prefix = 'rule:' + op.rule.id + ':';
+    if(op.rule.disabled) Object.keys(d.v2).forEach(function(key){
+      if(key.startsWith(prefix) && key.slice(prefix.length) >= op.rule.from) delete d.v2[key];
+    });
+    d.v2[prefix + op.rule.from] = op.rule;
+  }
+  else if(op.t === 'ruleAmount'){
+    var amountKey = 'ruleamount:' + op.id + ':' + op.month;
+    if(op.amount == null) delete d.v2[amountKey];
+    else d.v2[amountKey] = {amount:op.amount};
+  }
   else if(op.t === 'refund'){
     var item = d.expenses.find(function(x){ return x.id === op.id; });
     var shared = d.v2['expense:' + op.id];
@@ -886,8 +898,19 @@ function load(){
   catch(e){ return null; }
 }
 function loadPending(){
-  try{ return JSON.parse(localStorage.getItem(PENDING_KEY)) || []; }
-  catch(e){ return []; }
+  var current = [];
+  try{
+    var saved = JSON.parse(localStorage.getItem(PENDING_KEY));
+    if(Array.isArray(saved)) current = saved;
+    var legacy = JSON.parse(localStorage.getItem(LEGACY_PENDING_KEY));
+    if(!Array.isArray(legacy) || !legacy.length) return current;
+    var serializedLegacy = JSON.stringify(legacy);
+    if(JSON.stringify(current.slice(-legacy.length)) !== serializedLegacy) current = current.concat(legacy);
+    // 새 큐에 쓴 뒤에만 옛 큐를 비우므로, 저장 후 구버전을 열어도 V2 변경을 잃지 않는다.
+    localStorage.setItem(PENDING_KEY, JSON.stringify(current));
+    localStorage.removeItem(LEGACY_PENDING_KEY);
+  }catch(e){}
+  return current;
 }
 function gasUrl(){ return localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL; }
 function gasKey(){ return localStorage.getItem(GAS_KEY_KEY) || ''; }
@@ -1179,14 +1202,16 @@ function scheduledExpenses(d, month){
   return Array.from(rules.values()).filter(function(rule){
     return !rule.disabled && (!rule.until || month <= rule.until);
   }).map(function(rule){
-    return { rule:rule, due:month + '-' + String(Math.min(rule.day, daysInMonth(month))).padStart(2,'0'), paid:paid.get(rule.id) };
+    var override = d.v2['ruleamount:' + rule.id + ':' + month];
+    return { rule:rule, amount:override ? override.amount : rule.amount,
+      due:month + '-' + String(Math.min(rule.day, daysInMonth(month))).padStart(2,'0'), paid:paid.get(rule.id) };
   }).sort(function(a,b){ return a.due.localeCompare(b.due) || a.rule.name.localeCompare(b.rule.name); });
 }
 
 function commonBudgetInfo(d, month){
   var open = scheduledExpenses(d, month).filter(function(x){ return !x.paid; });
-  var known = open.filter(function(x){ return x.rule.amount !== null; });
-  var planned = known.reduce(function(sum,x){ return sum + x.rule.amount; }, 0);
+  var known = open.filter(function(x){ return x.amount !== null; });
+  var planned = known.reduce(function(sum,x){ return sum + x.amount; }, 0);
   var spent = sumAmount(d.expenses.filter(function(e){ return e.date.slice(0,7) === month; }));
   var budget = budgetForMonth(month,d);
   return { spent:spent, planned:planned, unknown:open.length-known.length, budget:budget, available:budget-spent-planned };
@@ -1222,12 +1247,13 @@ function renderSharedPlan(){
   var done = schedules.filter(function(e){ return e.paid; });
   function scheduleRow(entry){
     var r = entry.rule, id = attr(r.id);
-    var amount = entry.paid ? fmtWon(entry.paid.amount) : (r.amount === null ? '금액 미정' : fmtWon(r.amount));
+    var amount = entry.paid ? fmtWon(entry.paid.amount) : (entry.amount === null ? '금액 미정' : fmtWon(entry.amount));
     var info = entry.paid ? escapeHtml(entry.paid.date) : entry.due.slice(5).replace('-', '/');
     return '<div class="shared-row"><div><strong>' + escapeHtml(r.name) + '</strong><small class="num">' + info + ' · ' + amount + '</small></div>' +
       (entry.paid
         ? '<button class="shared-action" data-id="' + attr(entry.paid.id) + '" onclick="openEditExpense(this.dataset.id)">거래 보기</button>'
-        : '<button class="shared-action" data-id="' + id + '" onclick="recordScheduled(this.dataset.id)">지출 등록</button>') +
+        : '<button class="shared-action" data-id="' + id + '" onclick="setScheduledAmount(this.dataset.id)">이 달 금액</button>' +
+          '<button class="shared-action" data-id="' + id + '" onclick="recordScheduled(this.dataset.id)">지출 등록</button>') +
       '<button class="shared-action" data-id="' + id + '" onclick="openRuleEditor(this.dataset.id)">예정 수정</button></div>';
   }
   el('scheduledPending').innerHTML = open.length ? open.map(scheduleRow).join('') : '<p class="ledger-label">남은 정기 지출이 없어요.</p>';
@@ -1296,12 +1322,36 @@ function recordScheduled(id){
   openAddSheet();
   el('fDate').value = entry.due;
   el('fName').value = r.name;
-  el('fAmount').value = r.amount > 0 ? r.amount.toLocaleString() : '';
+  el('fAmount').value = entry.amount > 0 ? entry.amount.toLocaleString() : '';
   pickCat(r.cat);
   renderEntrySchedule();
   el('fSchedule').value = id;
   el('commonExpenseFields').open = true;
   el('fAmount').focus();
+}
+
+function setScheduledAmount(id){
+  if(!canEdit()) return;
+  var entry = scheduledExpenses(D,viewMonth).find(function(e){ return e.rule.id === id && !e.paid; });
+  if(!entry) return;
+  var value = prompt(entry.rule.name + '의 이 달 예정 금액(원)을 입력하세요. 비우면 기본 예정 금액으로 돌아가요.',
+    entry.amount == null ? '' : String(entry.amount));
+  if(value == null) return;
+  var clean = value.trim();
+  var amount = clean ? Number(clean.replace(/,/g,'')) : null;
+  if(clean && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(clean) || !Number.isSafeInteger(amount))){
+    alert('0원 이상의 금액을 입력해주세요.');
+    return;
+  }
+  commit({t:'ruleAmount',id:id,month:viewMonth,amount:amount});
+}
+
+function scheduledEntryId(d,rule,month){
+  var prefix = 'scheduled-' + rule + '-' + month;
+  var ids = new Set(d.expenses.map(function(e){ return e.id; }));
+  var id = prefix;
+  for(var i=2; ids.has(id); i++) id = prefix + '-' + i;
+  return id;
 }
 
 function openRuleEditor(id){
@@ -2404,7 +2454,7 @@ function saveEntry(){
           renderEntrySchedule();
           return;
         }
-        if(!editingId) item.id = 'scheduled-' + rule + '-' + month;
+        if(!editingId) item.id = scheduledEntryId(D,rule,month);
       }
       op.shared = { rule:rule, month:rule ? month : '', payer:payer,
         card:payer && selectedPay === '신용카드' ? el('fSharedCard').value : '' };
@@ -2491,7 +2541,8 @@ function previewBulk(){
   var ledger = bulk.ledger;
   var before = bucket(D,ledger).expenses;
   var seen = new Set(before.map(bulkIdentity));
-  var list = readBulkText(el('fBulkText').value);
+  bulk.source = el('fBulkText').value;
+  var list = readBulkText(bulk.source);
   var categories = catsOf(D,ledger);
   var cards = supportsCards(ledger) ? D.ledgers[ledger].cards : [];
   bulk.rows = list.map(function(row){
@@ -2531,8 +2582,15 @@ function previewBulk(){
   refreshBulkRows();
 }
 
+function checkBulkText(){
+  if(!bulk || bulk.source === undefined) return;
+  if(el('fBulkText').value === bulk.source){ refreshBulkRows(); return; }
+  el('bulkSave').disabled = true;
+  el('bulkStatus').textContent = '붙여넣은 내용이 바뀌었어요. 다시 미리보기를 눌러주세요.';
+}
+
 function refreshBulkRows(event){
-  if(!bulk) return [];
+  if(!bulk || el('fBulkText').value !== bulk.source) return [];
   var ledger = bulk.ledger;
   var seen = new Set(bucket(D,ledger).expenses.map(bulkIdentity));
   var chosen = [];

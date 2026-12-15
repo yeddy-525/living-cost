@@ -14,10 +14,14 @@ async function verifySync(gasSource, htmlSource) {
     getSheetByName: name => sheets.get(name) || null,
     insertSheet(name) {
       const cells = [];
+      let capacity = 20;
       const sheet = {
+        getMaxRows: () => capacity,
+        insertRowsAfter(row, count) { check(locked && row === capacity && count > 0, 'invalid row expansion'); capacity += count; },
         setFrozenRows() {},
         getLastRow: () => cells.reduce((last, row, i) => row && row.some(v => v !== '') ? i + 1 : last, 0),
         getRange(row, col, height = 1, width = 1) {
+          check(row + height - 1 <= capacity, 'range exceeds row capacity');
           const get = (i, j) => cells[row + i - 1]?.[col + j - 1] ?? '';
           return {
             getValues: () => Array.from({length: height}, (_, i) => Array.from({length: width}, (_, j) => get(i, j))),
@@ -83,6 +87,7 @@ async function verifySync(gasSource, htmlSource) {
         showPlan: function(who,month){ tab = who; viewMonth = month; renderPlanPanel(); return document; },
         showPersonal: function(who,month){ tab = who; viewMonth = month; renderLedger(); return document; },
         showCommon: function(month){ viewMonth = month; renderCommonCard(); renderSharedPlan(); return document; },
+        scheduledEntryId,
         state: function(){ return D; }, queued: function(){ return pending.length; }, settled: function(){ return flushP; } };
     `)(local, (url, opts) => {
       check(/^https:\/\/example\.invalid\/gas(?:\?|$)/.test(url), 'unexpected GAS host');
@@ -154,7 +159,7 @@ async function verifySync(gasSource, htmlSource) {
   check(c.queued() === 1 && hasExpenses('a', 'b'), 'offline save stays in pending');
   interruption = 'after';
   const reopened = client(unreliable, stored);
-  check(reopened.queued() === 1, 'queued operation survives app reload');
+  check(reopened.queued() === 1 && !stored.has('lc_pending') && stored.has('lc_pending_v2'), 'queued operation survives app reload in isolated V2 storage');
   await reopened.flush();
   check(reopened.queued() === 1 && hasExpenses('a', 'b', 'c'), 'lost confirmation keeps pending while server has the record');
   interruption = '';
@@ -201,6 +206,11 @@ async function verifySync(gasSource, htmlSource) {
   check(dashboard.getElementById('ledgerCard').innerHTML.includes('금액 미정 1건') &&
     dashboard.getElementById('scheduledPending').innerHTML.includes('금액 미정'),
     'common budget and schedule display unknown amounts');
+  common.commit({t:'ruleAmount',id:'water',month:'2026-12',amount:700});
+  await common.settled();
+  check(budget('2026-12').planned === 700 && budget('2027-01').unknown === 1, 'confirmed utility amount applies for one month only');
+  common.commit({t:'ruleAmount',id:'water',month:'2026-12',amount:null});
+  await common.settled();
   check(schedule('2026-11').length === 0 && schedule('2027-02')[0].due === '2027-02-28', 'recurring item starts on its month and uses the last day in short months');
   check(budget('2026-12').unknown === 1 && budget('2026-12').available === 4000, 'unknown amount is counted and does not reserve budget');
 
@@ -246,6 +256,16 @@ async function verifySync(gasSource, htmlSource) {
   common.commit({t: 'recurring', rule:{id:'water', from:'2027-03', disabled:true}});
   await common.settled();
   check(schedule('2027-03').length === 0 && schedule('2027-02').length === 1, 'ending a recurrence leaves past occurrence intact');
+  common.commit({t:'recurring',rule:{...rule,id:'backup',from:'2027-01',amount:300}});
+  common.commit({t:'recurring',rule:{...rule,id:'backup',from:'2027-06',amount:400}});
+  await common.settled();
+  const generated = common.scheduledEntryId(common.state(),'backup','2027-01');
+  common.commit({t:'ex',l:'common',item:{...sharedItem,id:generated,date:'2027-02-01'}});
+  await common.settled();
+  check(common.scheduledEntryId(common.state(),'backup','2027-01') !== generated, 'reopening a scheduled payment cannot overwrite a moved transaction');
+  common.commit({t:'recurring',rule:{id:'backup',from:'2027-03',disabled:true}});
+  await common.settled();
+  check(schedule('2027-06').length === 0 && schedule('2027-02').some(x=>x.rule.id==='backup'), 'stopping a rule removes pre-scheduled future changes but keeps earlier occurrences');
 
   const allowance = client(transport);
   await allowance.pull();
@@ -379,6 +399,22 @@ async function verifySync(gasSource, htmlSource) {
   }, new Map([['lc_pending', JSON.stringify([{t: 'ex', item: expense('later')}])]]));
   await oldServer.flush();
   check(oldServer.queued() === 1, 'pending record survives schema mismatch');
+  const legacyOp = {t:'ex', item:expense('from-v5')};
+  const oldQueue = new Map([['lc_pending',JSON.stringify([legacyOp])]]);
+  const upgraded = client(transport,oldQueue);
+  check(upgraded.queued() === 1 && !oldQueue.has('lc_pending'), 'old op migrates into V2 queue');
+  await upgraded.flush();
+  check(upgraded.queued() === 0 && hasExpenses('a','b','from-v5', 'scheduled-backup-2027-01'), 'migrated old op still uploads with V2');
+  const restarted = client(transport,oldQueue);
+  check(restarted.queued() === 0, 'migration is not replayed after successful upload');
+  const batchSize = 50;
+  restarted.commit({t:'expenseBatch',l:'common',entries:Array.from({length:batchSize},(_,i)=>({
+    item:{...expense('growth-'+i),name:'합성 일괄 등록 '+i},allowDuplicate:false
+  }))});
+  await restarted.settled();
+  check(read().expenses.filter(e=>e.id.startsWith('growth-')).length === batchSize &&
+    sheets.get('Expenses').getMaxRows() >= batchSize + 1, 'large batch expands the sheet before writing');
+
 }
 
 if (typeof module !== 'undefined') module.exports = verifySync;

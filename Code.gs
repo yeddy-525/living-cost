@@ -202,6 +202,8 @@ function writeRows(ss, sheetName, rows, headers, textCols) {
   const sh = getOrCreate(ss, sheetName, headers)
   const count = Math.max(sh.getLastRow() - 1, rows.length)
   if (!count) return
+  const capacity = sh.getMaxRows()
+  if (count + 1 > capacity) sh.insertRowsAfter(capacity, count + 1 - capacity)
 
   const values = rows.map(function(row) {
     return headers.map(function(h) { return row[h] == null ? '' : row[h] })
