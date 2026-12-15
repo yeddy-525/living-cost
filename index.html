@@ -524,7 +524,12 @@
     <div class="sheet-title"><span id="allowanceTitle">용돈 설정</span><button type="button" class="shared-action" onclick="closeAllowanceSettings()">닫기</button></div>
     <form class="allowance-form" onsubmit="saveAllowance(event)">
       <div class="field"><label for="fAllowanceStart">최초 적용월</label><input type="month" id="fAllowanceStart" min="1900-01" max="9999-12" required placeholder="YYYY-MM"></div>
-      <div class="field"><label for="fAllowanceBalance">시작 잔액</label><input type="number" id="fAllowanceBalance" min="0" step="1" inputmode="numeric" required></div>
+      <div class="field">
+        <label for="fAllowanceBalance">시작월에 가져올 용돈</label>
+        <input type="number" id="fAllowanceBalance" min="0" step="1" inputmode="numeric" aria-describedby="allowanceOpeningHint" oninput="renderAllowanceOpeningTotal()" required>
+        <div class="ledger-label" id="allowanceOpeningHint">월 기본 용돈 30만 원은 자동으로 더해져요. 가져올 잔액이 없으면 0원을 입력하세요.</div>
+        <output class="ledger-label num" id="allowanceOpeningTotal" for="fAllowanceBalance"></output>
+      </div>
       <button class="btn-primary">시작 설정 저장</button>
     </form>
     <form class="allowance-form" id="allowanceCategoryForm" onsubmit="saveAllowanceCategories(event)" hidden>
@@ -1854,7 +1859,7 @@ function renderAllowanceCard(who){
   var card = el('ledgerCard');
   if(!info){
     card.innerHTML = header + '<div class="ledger-empty">' + (start ? monthLabel(start.start) + '부터 용돈을 계산해요.' :
-      '최초 적용월과 시작 잔액을 설정하면 월 30만 원 용돈을 계산해요.') + '</div>';
+      '최초 적용월을 설정하면 월 30만 원 용돈을 계산해요.') + '</div>';
     return;
   }
   var over = info.remaining < 0;
@@ -1862,7 +1867,7 @@ function renderAllowanceCard(who){
   card.innerHTML = header +
     '<div class="ledger-amt available num' + (over ? ' over' : '') + '">' + balanceLabel + '</div>' +
     '<dl class="budget-legend num"><div><dt>기본 용돈</dt><dd>' + fmtWon(info.base) + '</dd></div>' +
-    '<div><dt>' + (viewMonth === start.start ? '시작 잔액' : '전월 이월금') + '</dt><dd>' + fmtWon(info.carry) + '</dd></div>' +
+    '<div><dt>' + (viewMonth === start.start ? '가져온 용돈' : '전월 이월금') + '</dt><dd>' + fmtWon(info.carry) + '</dd></div>' +
     '<div><dt>사용액</dt><dd>' + fmtWon(info.spent) + '</dd></div></dl>' +
     '<div class="ledger-track" aria-hidden="true"><div class="ledger-fill" style="width:' +
     Math.min(100,Math.max(0,info.usage)) + '%;background:var(' + (over ? '--over' : '--accent') + ')"></div></div>' +
@@ -1877,11 +1882,20 @@ function openAllowanceSettings(who){
   el('allowanceTitle').textContent = LEDGER_NAMES[who] + ' 용돈 설정';
   el('fAllowanceStart').value = cfg ? cfg.start : viewMonth;
   el('fAllowanceBalance').value = cfg ? cfg.balance : '0';
+  renderAllowanceOpeningTotal();
   el('fAllowanceCatMonth').value = cfg && viewMonth < cfg.start ? cfg.start : viewMonth;
   renderAllowanceCategoryPicker();
   el('allowanceOverlay').classList.add('open');
   el('allowanceOverlay').showModal();
   el('fAllowanceStart').focus();
+}
+
+function renderAllowanceOpeningTotal(){
+  var input = el('fAllowanceBalance');
+  var amount = input.valueAsNumber;
+  el('allowanceOpeningTotal').textContent = Number.isSafeInteger(amount) && amount >= 0
+    ? '첫 달 사용 가능 용돈 ' + fmtWon(MONTHLY_ALLOWANCE + amount)
+    : '';
 }
 
 function closeAllowanceSettings(){
@@ -1901,7 +1915,7 @@ function saveAllowance(event){
   var start = el('fAllowanceStart').value;
   var balance = Number(el('fAllowanceBalance').value);
   if(!allowanceWho || !validAllowanceMonth(start) || el('fAllowanceBalance').value === '' || !Number.isSafeInteger(balance) || balance < 0){
-    alert('최초 적용월과 0원 이상의 시작 잔액을 입력해주세요.');
+    alert('최초 적용월과 가져올 용돈 금액을 확인해주세요. 가져올 잔액이 없으면 0원을 입력하세요.');
     return;
   }
   var previous = D.v2['allowance:' + allowanceWho];
