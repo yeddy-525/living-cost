@@ -410,7 +410,8 @@ var SYNCED_KEY = 'lc_synced';
 var LAST_PAY_KEY = 'lc_last_pay';
 
 // 서버(Code.gs)가 이 버전보다 옛것이면 새 필드를 저장하지 못하고 조용히 버리므로, 올리지 않고 변경을 기기에 보관함
-var SCHEMA_REQUIRED = 5;
+var SCHEMA_REQUIRED = 6;
+var MAX_CONFLICT_RETRIES = 2;
 
 var COLOR_COUNT = 16; // --cc1..--cc16
 // 공통통장 기본 카테고리. 경조사·선물은 경조사통장에서 나가므로 넣지 않음
@@ -697,15 +698,17 @@ function fetchRemote(){
   var url = gasUrl() + (gasUrl().indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(gasKey());
   return timedFetch(url).then(function(r){
     if(!r || r.error || !r.expenses) throw new Error((r && r.error) || 'bad response');
-    if(!(r._schema >= SCHEMA_REQUIRED)) throw new Error('schema');
+    if(!(r._schema >= SCHEMA_REQUIRED) || !Number.isSafeInteger(r._rev) || r._rev < 0) throw new Error('schema');
     return normalize(r);
   });
 }
 
 function postRemote(d){
-  var body = JSON.stringify(Object.assign({}, d, { _key: gasKey() }));
+  var body = JSON.stringify(Object.assign({}, d, { _key: gasKey(), _expectedRev: d._rev }));
   return timedFetch(gasUrl(), { method:'POST', headers:{ 'Content-Type':'text/plain' }, body: body }).then(function(r){
     if(!r || !r.ok) throw new Error((r && r.error) || 'bad response');
+    if(!Number.isSafeInteger(r._rev) || r._rev !== d._rev + 1) throw new Error('schema');
+    return r._rev;
   });
 }
 
@@ -713,15 +716,18 @@ function syncErrorText(e){
   var m = e && e.message;
   if(m === 'unauthorized') return '공유 키가 맞지 않아요 (설정에서 확인)';
   if(m === 'shrink') return '데이터가 크게 줄어서 업로드를 막았어요';
+  if(m === 'conflict') return '다른 기기에서 저장 중이에요. 변경은 이 기기에 남아 있어요';
+  if(m === 'upgrade') return '앱을 새 버전으로 열어주세요. 변경은 이 기기에 남아 있어요';
   if(m === 'schema') return '구글시트 서버(Code.gs)를 새 버전으로 업데이트해주세요. 변경은 이 기기에 남아 있어요';
   return '구글시트 연결 실패 (변경은 이 기기에 남아 있어요)';
 }
 
 // 올리기: 최신 데이터를 받아서 → 대기 중인 변경을 그 위에 적용하고 → 올림. 동시에 하나만 실행하고, 실행 중에 쌓인 변경은 끝난 뒤 이어서 올림
-var flushP = null, flushAgain = false;
+var flushP = null, flushAgain = false, flushGeneration = 0;
 function flush(){
   if(!gasUrl() || !pending.length) return Promise.resolve();
   if(flushP){ flushAgain = true; return flushP; }
+  flushGeneration++;
   flushP = runFlush().then(function(){
     flushP = null;
     if(flushAgain){ flushAgain = false; return flush(); }
@@ -730,22 +736,31 @@ function flush(){
 }
 
 function runFlush(){
-  var sent = pending.length;
+  var changes = pending.slice();
   setSyncIndicator('<span class="dot"></span>구글시트에 업로드 중...');
-  return fetchRemote().then(function(base){
-    pending.slice(0, sent).forEach(function(op){ applyOp(base, op); });
-    base._savedAt = Date.now();
-    return postRemote(base).then(function(){
-      pending = pending.slice(sent);
-      D = base;
-      pending.forEach(function(op){ applyOp(D, op); }); // 올리는 동안 새로 쌓인 변경은 화면에 계속 보이게 다시 적용
-      localStorage.setItem(SYNCED_KEY, '1');
-      localStorage.setItem('lc_last_push_at', String(Date.now()));
-      save();
-      renderAll();
-      renderSyncStatus();
-      setSyncIndicator('구글시트에 저장했어요', true);
+  function upload(retriesLeft){
+    return fetchRemote().then(function(base){
+      changes.forEach(function(op){ applyOp(base, op); });
+      base._savedAt = Date.now();
+      return postRemote(base).then(function(rev){
+        base._rev = rev;
+        return base;
+      }, function(e){
+        if(e.message === 'conflict' && retriesLeft > 0) return upload(retriesLeft - 1);
+        throw e;
+      });
     });
+  }
+  return upload(MAX_CONFLICT_RETRIES).then(function(base){
+    pending = pending.slice(changes.length);
+    D = base;
+    pending.forEach(function(op){ applyOp(D, op); }); // 올리는 동안 새로 쌓인 변경은 화면에 계속 보이게 다시 적용
+    localStorage.setItem(SYNCED_KEY, '1');
+    localStorage.setItem('lc_last_push_at', String(Date.now()));
+    save();
+    renderAll();
+    renderSyncStatus();
+    setSyncIndicator('구글시트에 저장했어요', true);
   }).catch(function(e){
     setSyncIndicator(syncErrorText(e), true);
     renderSyncStatus();
@@ -757,7 +772,10 @@ function pull(){
   if(!gasUrl()) return Promise.resolve();
   if(flushP) return flushP;
   lastPullAt = Date.now();
+  var generation = flushGeneration;
   return fetchRemote().then(function(remote){
+    // 앞서 시작한 불러오기가 더 최신인 업로드 결과를 덮지 않게 한다.
+    if(generation !== flushGeneration) return flushP;
     // 새 버전으로 처음 여는 기기에 아직 올리지 못한 로컬 변경이 있으면 대기 목록에 넣어서 잃지 않게 함
     if(!localStorage.getItem(SYNCED_KEY) && !pending.length && (D.expenses.length || D.income.length) && (D._savedAt || 0) > (remote._savedAt || 0)){
       seedPending();

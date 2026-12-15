@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 // 앱이 이 값을 확인해서, 서버가 옛 버전이면 올리지 않고 변경을 기기에 보관함 (새 필드가 조용히 버려지는 사고 방지)
-const SCHEMA = 5
+const SCHEMA = 6
 
 const SH = {
   EXPENSES : 'Expenses',
@@ -69,6 +69,7 @@ function doGet(e) {
         eventCfg: readEvent(ss),
         goals: readGoals(ss),
         _schema: SCHEMA,
+        _rev: readRevision(ss),
         _savedAt: readSavedAt(ss)
       })
     })
@@ -80,12 +81,25 @@ function doGet(e) {
 function doPost(e) {
   try {
     const D = JSON.parse(e.postData.contents)
-    if (!authorized(D._key)) return json({ ok: false, error: 'unauthorized' })
+    if (!authorized(D && D._key)) return json({ ok: false, error: 'unauthorized' })
+    if (!D || !Array.isArray(D.expenses) || !Array.isArray(D.income)) {
+      return json({ ok: false, error: 'bad request' })
+    }
 
     return withLock(function() {
       const ss = SpreadsheetApp.getActiveSpreadsheet()
-      const expenses = D.expenses || []
-      const income = D.income || []
+      const rev = readRevision(ss)
+      // 구버전 앱은 GET의 _rev를 그대로 돌려보낼 수 있으므로 별도 필드로 구분한다.
+      if (Object.prototype.hasOwnProperty.call(D, '_expectedRev')) {
+        if (!Number.isSafeInteger(D._expectedRev) || D._expectedRev < 0) {
+          return json({ ok: false, error: 'bad request' })
+        }
+        if (D._expectedRev !== rev) return json({ ok: false, error: 'conflict' })
+      } else if (PropertiesService.getScriptProperties().getProperty('LC_REQUIRE_REVISION') === '1') {
+        return json({ ok: false, error: 'upgrade' })
+      }
+      const expenses = D.expenses
+      const income = D.income
       // 개인/경조사 장부 영역이 들어 있지 않은 업로드(옛 화면)로는 그 시트를 비우지 않음
       const flat = D.ledgers ? flatLedgers(D.ledgers) : null
       if (flat) keepAbsentLedgers(ss, D.ledgers, flat)
@@ -95,23 +109,31 @@ function doPost(e) {
         return json({ ok: false, error: 'shrink' })
       }
 
+      if (flat) keepPayFromOldClients(ss, flat.exp)
+      const eventCfg = D.eventCfg || readEvent(ss)
+      const goals = Object.assign({}, readGoals(ss), D.goals || {})
+
+      // shortcut: 탭 간 저장은 원자적이지 않다. 실패 즉시 복구가 필요해지면 저장 저널을 도입한다.
+      // 일부 시트 저장이 실패해도 그 전에 읽은 상태로 다시 덮어쓸 수 없게 한다.
+      const nextRev = rev + 1
+      writeRevision(ss, nextRev)
+      SpreadsheetApp.flush()
       writeRows(ss, SH.EXPENSES, expenses, EXPENSE_COLS, ['date'])
       writeRows(ss, SH.INCOME, income, INCOME_COLS, ['date'])
       writeBudgets(ss, D.budgets || {})
       writeDeposits(ss, D.deposits || {})
       writeSimpleList(ss, SH.CATS, (D.cats && D.cats.list) || [])
       if (flat) {
-        keepPayFromOldClients(ss, flat.exp)
         writeRows(ss, SH.LEDGER_EXP, flat.exp, LEDGER_EXP_COLS, ['date'])
         writeRows(ss, SH.LEDGER_INC, flat.inc, LEDGER_INC_COLS, ['date'])
         writeRows(ss, SH.LEDGER_CATS, flat.cats, LEDGER_CAT_COLS)
         writeRows(ss, SH.LEDGER_CARDS, flat.cards, LEDGER_CARD_COLS)
       }
       // 목표값(goals)이 없는 업로드(옛 화면)는 시트에 있던 값을 유지함
-      writeEvent(ss, D.eventCfg || readEvent(ss), Object.assign({}, readGoals(ss), D.goals || {}))
+      writeEvent(ss, eventCfg, goals)
       writeSavedAt(ss, D._savedAt || Date.now())
 
-      return json({ ok: true, _schema: SCHEMA })
+      return json({ ok: true, _schema: SCHEMA, _rev: nextRev })
     })
   } catch (err) {
     return json({ ok: false, error: err.toString() })
@@ -131,11 +153,15 @@ function authorized(key) {
   return !expected || key === expected
 }
 
-// 읽기/쓰기가 동시에 시트를 건드리지 않게 직렬화함 (쓰기는 시트를 비운 뒤 다시 채우므로, 그 사이에 읽으면 빈 데이터가 나감)
+// 대기 중인 시트 변경을 잠금을 풀기 전에 반영한다.
 function withLock(fn) {
   const lock = LockService.getScriptLock()
   lock.waitLock(25000)
-  try { return fn() } finally { lock.releaseLock() }
+  try {
+    return fn()
+  } finally {
+    try { SpreadsheetApp.flush() } finally { lock.releaseLock() }
+  }
 }
 
 function rowCount(ss, name) {
@@ -166,16 +192,17 @@ function getOrCreate(ss, name, headers) {
 // (구글시트가 'YYYY-MM-DD' 문자열을 날짜 타입으로 바꿔버려서 나중에 매칭 실패하는 버그 방지)
 function writeRows(ss, sheetName, rows, headers, textCols) {
   const sh = getOrCreate(ss, sheetName, headers)
-  const lastRow = sh.getLastRow()
-  if (lastRow > 1) sh.getRange(2, 1, lastRow - 1, headers.length).clearContent()
-  if (!rows.length) return
+  const count = Math.max(sh.getLastRow() - 1, rows.length)
+  if (!count) return
 
   const values = rows.map(function(row) {
     return headers.map(function(h) { return row[h] == null ? '' : row[h] })
   })
-  const range = sh.getRange(2, 1, values.length, headers.length)
+  // 기존 값과 지울 끝 행을 한 번에 기록해, 행을 먼저 비운 상태에서 실패하는 구간을 없앤다.
+  while (values.length < count) values.push(headers.map(function() { return '' }))
+  const range = sh.getRange(2, 1, count, headers.length)
 
-  if (textCols && textCols.length) {
+  if (rows.length && textCols && textCols.length) {
     textCols.forEach(function(col) {
       const idx = headers.indexOf(col)
       if (idx >= 0) sh.getRange(2, idx + 1, values.length, 1).setNumberFormat('@')
@@ -341,7 +368,7 @@ function writeSimpleList(ss, sheetName, list) {
   writeRows(ss, sheetName, rows, ['name'])
 }
 
-// ── Settings 시트 (_savedAt 하나만 저장) ───────────────────────────────────
+// ── Settings 시트 (_savedAt과 서버 저장 버전) ──────────────────────────────
 
 function readSavedAt(ss) {
   const sh = ss.getSheetByName(SH.SETTINGS)
@@ -352,4 +379,15 @@ function readSavedAt(ss) {
 function writeSavedAt(ss, savedAt) {
   const sh = getOrCreate(ss, SH.SETTINGS, ['key', 'value'])
   sh.getRange(2, 1, 1, 2).setValues([['_savedAt', savedAt]])
+}
+
+function readRevision(ss) {
+  const sh = ss.getSheetByName(SH.SETTINGS)
+  if (!sh || sh.getLastRow() < 3) return 0
+  return Number(sh.getRange(3, 2).getValue()) || 0
+}
+
+function writeRevision(ss, rev) {
+  const sh = getOrCreate(ss, SH.SETTINGS, ['key', 'value'])
+  sh.getRange(3, 1, 1, 2).setValues([['_rev', rev]])
 }
