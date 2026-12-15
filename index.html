@@ -361,15 +361,15 @@
         <span class="cur num" id="depMonthLabel"></span>
         <button class="arrow" onclick="shiftSettingsMonth(1)">›</button>
       </div>
-      <div class="field"><label>예진</label><input type="number" id="fDepYj" class="amt" placeholder="0" inputmode="numeric" onchange="saveDeposit()"></div>
-      <div class="field"><label>재하</label><input type="number" id="fDepJh" class="amt" placeholder="0" inputmode="numeric" onchange="saveDeposit()"></div>
+      <div class="field"><label>예진</label><input type="text" data-amount id="fDepYj" class="amt" placeholder="0" inputmode="numeric" onchange="saveDeposit()"></div>
+      <div class="field"><label>재하</label><input type="text" data-amount id="fDepJh" class="amt" placeholder="0" inputmode="numeric" onchange="saveDeposit()"></div>
       <div class="hint" id="depHint"></div>
     </div>
 
     <div class="settings-sec">
       <div class="title">경조사통장</div>
-      <div class="field"><label>목표 금액 (처음 가지고 있던 금액)</label><input type="number" id="fEvTarget" class="amt" placeholder="0" inputmode="numeric"></div>
-      <div class="field"><label>매달 1일, 각자 입금할 금액</label><input type="number" id="fEvEach" class="amt" placeholder="0" inputmode="numeric"></div>
+      <div class="field"><label>목표 금액 (처음 가지고 있던 금액)</label><input type="text" data-amount id="fEvTarget" class="amt" placeholder="0" inputmode="numeric"></div>
+      <div class="field"><label>매달 1일, 각자 입금할 금액</label><input type="text" data-amount id="fEvEach" class="amt" placeholder="0" inputmode="numeric"></div>
       <div class="sync-row">
         <button class="btn-primary" style="background:var(--accent);" onclick="saveEventCfg()">저장</button>
         <button class="btn-primary" style="background:var(--muted-2);" onclick="reconcileEvent()">실제 잔액으로 맞추기</button>
@@ -380,7 +380,7 @@
 
     <div class="settings-sec">
       <div class="title">비상금통장</div>
-      <div class="field"><label>목표 금액</label><input type="number" id="fFundGoal" class="amt" placeholder="0" inputmode="numeric" onchange="saveFundGoal()"></div>
+      <div class="field"><label>목표 금액</label><input type="text" data-amount id="fFundGoal" class="amt" placeholder="0" inputmode="numeric" onchange="saveFundGoal()"></div>
       <div class="hint" id="fundPauseHint"></div>
       <button type="button" class="add-row" id="fundPauseButton" onclick="toggleFundPause()">적립 재개</button>
       <div class="hint">입금과 출금은 공통 탭의 비상금통장·여행통장 화면에서 + 버튼으로 직접 기록해요. 통장에 이미 있는 돈은 첫 입금으로 한 건 남기세요. 목표 금액을 0으로 두면 목표 없이 잔액만 보여줘요</div>
@@ -465,7 +465,7 @@
     </div>
     <div class="field">
       <label>금액</label>
-      <input type="text" id="fAmount" class="amt" placeholder="0" inputmode="numeric" oninput="formatAmountField(this)">
+      <input type="text" id="fAmount" class="amt" data-amount placeholder="0" inputmode="numeric">
     </div>
     <div class="field">
       <label id="fNameLabel">항목명</label>
@@ -510,7 +510,7 @@
     <div class="field"><label for="fRuleCat">카테고리</label><select id="fRuleCat" required></select></div>
     <div class="field"><label for="fRuleStart">적용월</label><input type="month" id="fRuleStart" required placeholder="YYYY-MM"></div>
     <div class="field"><label for="fRuleDay">매달 결제일 (일)</label><input type="number" id="fRuleDay" required min="1" max="31" step="1" inputmode="numeric"></div>
-    <div class="field"><label for="fRuleAmount">예정 금액 (모르면 비워두세요)</label><input type="number" id="fRuleAmount" min="0" step="1" inputmode="numeric"></div>
+    <div class="field"><label for="fRuleAmount">예정 금액 (모르면 비워두세요)</label><input type="text" class="amt" data-amount id="fRuleAmount" inputmode="numeric"></div>
     <div class="field"><label for="fRuleEnd">마지막 결제월 (선택)</label><input type="month" id="fRuleEnd" placeholder="YYYY-MM"></div>
     <button type="button" id="stopRule" class="shared-action" onclick="stopRecurring()" hidden>이 달부터 예정에서 빼기</button>
     <button class="btn-primary btn-save">저장</button>
@@ -526,7 +526,7 @@
       <div class="field"><label for="fAllowanceStart">최초 적용월</label><input type="month" id="fAllowanceStart" min="1900-01" max="9999-12" required placeholder="YYYY-MM"></div>
       <div class="field">
         <label for="fAllowanceBalance">시작월에 가져올 용돈</label>
-        <input type="number" id="fAllowanceBalance" min="0" step="1" inputmode="numeric" aria-describedby="allowanceOpeningHint" oninput="renderAllowanceOpeningTotal()" required>
+        <input type="text" class="amt" data-amount id="fAllowanceBalance" inputmode="numeric" aria-describedby="allowanceOpeningHint" required>
         <div class="ledger-label" id="allowanceOpeningHint">월 기본 용돈 30만 원은 자동으로 더해져요. 가져올 잔액이 없으면 0원을 입력하세요.</div>
         <output class="ledger-label num" id="allowanceOpeningTotal" for="fAllowanceBalance"></output>
       </div>
@@ -570,6 +570,19 @@
     <div id="bulkRows" onchange="refreshBulkRows(event)"></div>
     <button type="button" class="btn-primary btn-save" id="bulkSave" onclick="saveBulk()" hidden>선택한 거래 저장</button>
   </div>
+</dialog>
+
+<dialog class="overlay form-dialog" id="amountOverlay" aria-labelledby="amountTitle" oncancel="event.preventDefault(); closeAmountDialog()">
+  <div class="dim" onclick="closeAmountDialog()"></div>
+  <form class="sheet" onsubmit="saveAmountDialog(event)">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title"><span id="amountTitle"></span><button type="button" class="shared-action" onclick="closeAmountDialog()">닫기</button></div>
+    <div class="field">
+      <label for="fDialogAmount" id="amountLabel"></label>
+      <input type="text" class="amt" data-amount id="fDialogAmount" inputmode="numeric">
+    </div>
+    <button class="btn-primary btn-save">저장</button>
+  </form>
 </dialog>
 
 <script>
@@ -625,6 +638,7 @@ var editingRule = null, ruleFocus = null;
 var allowanceWho = null, allowanceFocus = null;
 var planEditor = null, planFocus = null;
 var bulk = null, bulkFocus = null;
+var amountAction = null, amountFocus = null;
 var selectedCat = null;
 var catsExpanded = false; // 지출 시트에서 "더보기"를 눌렀는지. 시트를 새로 열 때 접힘
 var selectedPay = null;
@@ -640,14 +654,56 @@ function daysInMonth(ymStr){ var p=ymStr.split('-'); return new Date(Number(p[0]
 // 'YYYY-MM'의 다음 달 (12월 → 다음 해 1월)
 function nextYm(m){ var p=m.split('-'); return ym(new Date(Number(p[0]), Number(p[1]), 1)); }
 function fmtWon(n){ return Math.round(n).toLocaleString() + '원'; }
-function rawAmount(str){ return Number(String(str||'').replace(/[^0-9]/g,'')); }
+function amountValue(value){
+  var text = String(value == null ? '' : value).trim().replace(/,/g,'');
+  return /^\d*$/.test(text) ? Number(text) : NaN;
+}
+function amountText(value){ return value == null ? '' : value.toLocaleString('ko-KR'); }
 function sumAmount(list){ return list.reduce(function(s,e){ return s + Number(e.amount||0); }, 0); }
-function formatAmountField(el){
-  var digits = el.value.replace(/[^0-9]/g,'');
-  var caretFromEnd = el.value.length - el.selectionEnd;
-  el.value = digits ? Number(digits).toLocaleString() : '';
-  var pos = el.value.length - caretFromEnd;
-  el.setSelectionRange(pos, pos);
+function formatAmountField(field){
+  var raw = field.value;
+  var n = amountValue(raw);
+  var valid = Number.isSafeInteger(n) && n >= 0;
+  field.setCustomValidity(valid ? '' : '0원 이상의 금액을 입력해주세요.');
+  if(!valid) return;
+  var left = raw.slice(0,field.selectionStart).replace(/\D/g,'').length;
+  field.value = /[0-9]/.test(raw) ? amountText(n) : '';
+  var pos = 0, digits = 0;
+  while(digits < left && pos < field.value.length){
+    if(field.value[pos] !== ',') digits++;
+    pos++;
+  }
+  field.setSelectionRange(pos,pos);
+}
+
+function requestAmount(title,label,initial,required,onSave){
+  amountAction = onSave;
+  amountFocus = document.activeElement;
+  el('amountTitle').textContent = title;
+  el('amountLabel').textContent = label;
+  var field = el('fDialogAmount');
+  field.required = required;
+  field.value = amountText(initial);
+  field.setCustomValidity('');
+  el('amountOverlay').classList.add('open');
+  el('amountOverlay').showModal();
+  field.focus();
+}
+function closeAmountDialog(){
+  el('amountOverlay').close();
+  el('amountOverlay').classList.remove('open');
+  amountAction = null;
+  if(amountFocus && amountFocus.isConnected) amountFocus.focus();
+  amountFocus = null;
+}
+function saveAmountDialog(event){
+  event.preventDefault();
+  var field = el('fDialogAmount');
+  var amount = field.value === '' ? null : amountValue(field.value);
+  var saveAmount = amountAction;
+  if(!saveAmount || (field.required && amount == null) || (amount != null && !Number.isSafeInteger(amount))) return;
+  closeAmountDialog();
+  saveAmount(amount);
 }
 function cssVar(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
@@ -1337,18 +1393,12 @@ function recordScheduled(id){
 
 function setScheduledAmount(id){
   if(!canEdit()) return;
-  var entry = scheduledExpenses(D,viewMonth).find(function(e){ return e.rule.id === id && !e.paid; });
+  var month = viewMonth;
+  var entry = scheduledExpenses(D,month).find(function(e){ return e.rule.id === id && !e.paid; });
   if(!entry) return;
-  var value = prompt(entry.rule.name + '의 이 달 예정 금액(원)을 입력하세요. 비우면 기본 예정 금액으로 돌아가요.',
-    entry.amount == null ? '' : String(entry.amount));
-  if(value == null) return;
-  var clean = value.trim();
-  var amount = clean ? Number(clean.replace(/,/g,'')) : null;
-  if(clean && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(clean) || !Number.isSafeInteger(amount))){
-    alert('0원 이상의 금액을 입력해주세요.');
-    return;
-  }
-  commit({t:'ruleAmount',id:id,month:viewMonth,amount:amount});
+  requestAmount(entry.rule.name + ' 이 달 금액','예정 금액 (비우면 기본값)',entry.amount,false,function(amount){
+    commit({t:'ruleAmount',id:id,month:month,amount:amount});
+  });
 }
 
 function scheduledEntryId(d,rule,month){
@@ -1374,7 +1424,8 @@ function openRuleEditor(id){
   el('fRuleStart').value = viewMonth;
   el('fRuleStart').readOnly = !!r;
   el('fRuleDay').value = r ? r.day : '';
-  el('fRuleAmount').value = r && r.amount !== null ? r.amount : '';
+  el('fRuleAmount').value = amountText(r ? r.amount : null);
+  el('fRuleAmount').setCustomValidity('');
   el('fRuleEnd').value = r ? r.until : '';
   el('stopRule').hidden = !r;
   ruleFocus = document.activeElement;
@@ -1398,7 +1449,7 @@ function saveRule(event){
   var from = el('fRuleStart').value, until = el('fRuleEnd').value;
   var day = Number(el('fRuleDay').value);
   var raw = el('fRuleAmount').value;
-  var amount = raw === '' ? null : Number(raw);
+  var amount = raw === '' ? null : amountValue(raw);
   var validMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/;
   if(!name || !cat || !validMonth.test(from) || (until && (!validMonth.test(until) || until < from)) ||
      !Number.isInteger(day) || day < 1 || day > 31 || (amount !== null && (!Number.isSafeInteger(amount) || amount < 0))){
@@ -1677,7 +1728,7 @@ function openPlanEditor(who,single){
       var label = item === 'isa' ? 'ISA 최대 배정액' :
         (!single && (item === 'event' || item === 'emergency') ? PLAN_LABELS[item] + ' 월 상한' : PLAN_LABELS[item]);
       return '<div class="field"><label for="fPlan' + item + '">' + label +
-        '</label><input id="fPlan' + item + '" type="number" min="0" step="1" inputmode="numeric"></div>';
+        '</label><input id="fPlan' + item + '" type="text" class="amt" data-amount inputmode="numeric"></div>';
     }).join('') + '</div><p class="ledger-label">공동생활비는 공통 입금 설정, 개인용돈은 월 30만 원을 적용해요.' +
     (single ? '' : ' 경조사 상한을 비우면 기존 경조사 설정의 각자 입금액을 사용해요.') + '</p>';
   fillPlanAmounts(snapshot);
@@ -1688,7 +1739,9 @@ function fillPlanAmounts(snapshot){
   var cfg = snapshot || effectivePlanSetting(D,'planbase:' + planEditor.who + ':',el('fPlanMonth').value);
   PLAN_EDITABLE.forEach(function(item){
     var value = cfg ? cfg.amounts[item] : null;
-    el('fPlan' + item).value = value == null ? '' : value;
+    var field = el('fPlan' + item);
+    field.value = amountText(value);
+    field.setCustomValidity('');
   });
 }
 
@@ -1707,8 +1760,8 @@ function openPlanActual(who,item){
       return '<label class="checkbox-label"><input type="checkbox" value="' + attr(e.id) + '"' + (checked ? ' checked' : '') + '>' +
         escapeHtml(e.date) + ' · ' + escapeHtml(e.name || PLAN_LABELS[item]) + ' · ' + fmtWon(e.amount) + '</label>';
     }).join('') : '<span class="ledger-label">이 달에 연결할 거래가 없어요.</span>') + '</div>' +
-    '<div id="planActualManual"><div class="field"><label for="fActualAmount">확인한 합계</label><input id="fActualAmount" type="number" min="0" step="1" inputmode="numeric" value="' +
-    (saved && saved.mode === 'manual' ? saved.amount : 0) + '"></div><div class="field"><label for="fActualDate">확인 날짜</label><input id="fActualDate" type="date" min="' +
+    '<div id="planActualManual"><div class="field"><label for="fActualAmount">확인한 합계</label><input id="fActualAmount" type="text" class="amt" data-amount inputmode="numeric" value="' +
+    amountText(saved && saved.mode === 'manual' ? saved.amount : 0) + '"></div><div class="field"><label for="fActualDate">확인 날짜</label><input id="fActualDate" type="date" min="' +
     month + '-01" max="' + monthEnd(month) + '" value="' + date + '"></div>' +
     (planFund(item) ? '<p class="ledger-label">직접 확인하면 이 통장에 입금 한 건이 반영돼요. 이미 등록된 입금은 기존 거래를 연결하세요.</p>' : '') +
     '<p class="ledger-label">확인을 취소하려면 금액을 0원으로 저장하세요.</p></div>';
@@ -1731,7 +1784,7 @@ function savePlanDialog(event){
   var op;
   if(ed.kind === 'actual'){
     var mode = el('fActualMode').value;
-    var amount = Number(el('fActualAmount').value);
+    var amount = amountValue(el('fActualAmount').value);
     var date = el('fActualDate').value;
     if(mode === 'manual'){
       if(!Number.isSafeInteger(amount) || amount < 0 || date.slice(0,7) !== ed.month){
@@ -1753,7 +1806,7 @@ function savePlanDialog(event){
     var amounts = {};
     PLAN_EDITABLE.forEach(function(item){
       var value = el('fPlan' + item).value;
-      amounts[item] = value === '' && !(ed.kind === 'month' && (item === 'event' || item === 'emergency')) ? null : Number(value);
+      amounts[item] = value === '' && !(ed.kind === 'month' && (item === 'event' || item === 'emergency')) ? null : amountValue(value);
     });
     if(!validAllowanceMonth(month) || Object.values(amounts).some(function(a){ return a != null && (!Number.isSafeInteger(a) || a < 0); })){
       alert('적용월과 0원 이상의 예정 금액을 확인해주세요.');
@@ -1774,13 +1827,12 @@ function savePlanDialog(event){
 function startEventActual(){
   if(!canEdit() || D.v2['eventcutover:main']) return;
   if(!D.eventCfg.target){ alert('먼저 경조사통장의 목표 금액을 저장해주세요.'); return; }
-  var v = prompt('경조사통장의 오늘 실제 잔액(원)을 입력해주세요');
-  if(v == null) return;
-  if(!/^\d[\d,]*$/.test(v.trim()) || !Number.isSafeInteger(rawAmount(v))){ alert('실제 잔액을 숫자로 입력해주세요.'); return; }
-  var date = todayStr(), balance = rawAmount(v);
-  if(confirm(date + ' 실제 잔액 ' + fmtWon(balance) + '을 기준으로 시작할까요? 이 날짜 이후의 입금과 출금만 더해져요.')){
-    commit({t:'eventCutover',anchor:{date:date,balance:balance}});
-  }
+  requestAmount('실제 입금 기록 시작','경조사통장의 오늘 실제 잔액',null,true,function(balance){
+    var date = todayStr();
+    if(confirm(date + ' 실제 잔액 ' + fmtWon(balance) + '을 기준으로 시작할까요? 이 날짜 이후의 입금과 출금만 더해져요.')){
+      commit({t:'eventCutover',anchor:{date:date,balance:balance}});
+    }
+  });
 }
 
 function renderActualEventCard(card){
@@ -1881,7 +1933,8 @@ function openAllowanceSettings(who){
   var cfg = D.v2['allowance:' + who];
   el('allowanceTitle').textContent = LEDGER_NAMES[who] + ' 용돈 설정';
   el('fAllowanceStart').value = cfg ? cfg.start : viewMonth;
-  el('fAllowanceBalance').value = cfg ? cfg.balance : '0';
+  el('fAllowanceBalance').value = amountText(cfg ? cfg.balance : 0);
+  el('fAllowanceBalance').setCustomValidity('');
   renderAllowanceOpeningTotal();
   el('fAllowanceCatMonth').value = cfg && viewMonth < cfg.start ? cfg.start : viewMonth;
   renderAllowanceCategoryPicker();
@@ -1892,7 +1945,7 @@ function openAllowanceSettings(who){
 
 function renderAllowanceOpeningTotal(){
   var input = el('fAllowanceBalance');
-  var amount = input.valueAsNumber;
+  var amount = input.value === '' ? NaN : amountValue(input.value);
   el('allowanceOpeningTotal').textContent = Number.isSafeInteger(amount) && amount >= 0
     ? '첫 달 사용 가능 용돈 ' + fmtWon(MONTHLY_ALLOWANCE + amount)
     : '';
@@ -1913,7 +1966,7 @@ function validAllowanceMonth(month){
 function saveAllowance(event){
   event.preventDefault();
   var start = el('fAllowanceStart').value;
-  var balance = Number(el('fAllowanceBalance').value);
+  var balance = amountValue(el('fAllowanceBalance').value);
   if(!allowanceWho || !validAllowanceMonth(start) || el('fAllowanceBalance').value === '' || !Number.isSafeInteger(balance) || balance < 0){
     alert('최초 적용월과 가져올 용돈 금액을 확인해주세요. 가져올 잔액이 없으면 0원을 입력하세요.');
     return;
@@ -2435,11 +2488,11 @@ function applySuggestion(i){
 function saveEntry(){
   var l = curLedger();
   var date = el('fDate').value;
-  var amount = rawAmount(el('fAmount').value);
+  var amount = amountValue(el('fAmount').value);
   var name = el('fName').value.trim();
 
   if(!date){ alert('날짜를 선택해주세요'); return; }
-  if(!amount || amount <= 0){ alert('금액을 입력해주세요'); return; }
+  if(!Number.isSafeInteger(amount) || amount <= 0){ alert('0원보다 큰 금액을 입력해주세요.'); return; }
 
   var op;
   if(entryMode === 'income'){
@@ -2571,7 +2624,7 @@ function previewBulk(){
     if(!checked.errors.length) seen.add(key);
     function input(key,label,value,hint){
       return '<label class="field">' + label + '<input aria-label="' + label + '" data-v="' + key +
-        '" value="' + attr(value) + '"' + (hint ? ' inputmode="' + hint + '"' : '') + '></label>';
+        '" value="' + attr(value) + '"' + (hint ? ' data-amount inputmode="' + hint + '"' : '') + '></label>';
     }
     function select(key,label,items,selected){
       var options = [optionHtml('', '선택 안 함')].concat(items);
@@ -2584,7 +2637,7 @@ function previewBulk(){
     return '<fieldset class="bulk-row" data-index="' + i + '"><legend>거래 ' + (i+1) + '</legend>' +
       '<label class="checkbox-label"><input type="checkbox" data-pick' + (!duplicate && !checked.errors.length && row.parsed.format ? ' checked' : '') + '> 저장에 포함</label>' +
       '<div class="bulk-fields">' + input('date','날짜',raw.date) + input('name','항목명',raw.name) +
-      input('amount','금액',raw.amount,'numeric') + select('cat','카테고리',categories.map(function(x){ return optionHtml(x,x); }),raw.cat) +
+      input('amount','금액',checked.errors.includes('금액') ? raw.amount : amountText(checked.item.amount),'numeric') + select('cat','카테고리',categories.map(function(x){ return optionHtml(x,x); }),raw.cat) +
       select('pay','결제수단',PAYS.map(function(x){ return optionHtml(x,x); }),raw.pay) +
       (supportsCards(ledger) ? select('card','카드',cards.map(function(c){ return optionHtml(c.id,c.name); }),raw.card) : '') + '</div>' +
       (!row.parsed.format ? '<p class="ledger-label">6개를 넘는 열은 원문에서 정리한 뒤 다시 미리보기를 눌러주세요.</p>' : '') +
@@ -2657,9 +2710,12 @@ function saveBulk(){
 function fillSettings(){
   fillDeposit();
   var c = D.eventCfg;
-  el('fEvTarget').value = c.target || '';
-  el('fEvEach').value = c.each || '';
-  el('fFundGoal').value = D.goals.emergency || '';
+  el('fEvTarget').value = amountText(c.target || null);
+  el('fEvTarget').setCustomValidity('');
+  el('fEvEach').value = amountText(c.each || null);
+  el('fEvEach').setCustomValidity('');
+  el('fFundGoal').value = amountText(D.goals.emergency || null);
+  el('fFundGoal').setCustomValidity('');
   el('fGasUrl').value = gasUrl();
   el('fGasKey').value = gasKey();
   renderCatSettingsLists();
@@ -2670,8 +2726,10 @@ function fillDeposit(){
   var explicit = D.deposits[viewMonth];
   var e = explicit || effDeposit(viewMonth) || { yj: 0, jh: 0 };
   el('depMonthLabel').textContent = monthLabel(viewMonth);
-  el('fDepYj').value = e.yj || '';
-  el('fDepJh').value = e.jh || '';
+  el('fDepYj').value = amountText(e.yj || null);
+  el('fDepYj').setCustomValidity('');
+  el('fDepJh').value = amountText(e.jh || null);
+  el('fDepJh').setCustomValidity('');
   renderDepositHint();
 }
 
@@ -2712,15 +2770,16 @@ function shiftSettingsMonth(delta){
 }
 
 function saveDeposit(){
-  var yj = Number(el('fDepYj').value) || 0;
-  var jh = Number(el('fDepJh').value) || 0;
+  var yj = amountValue(el('fDepYj').value);
+  var jh = amountValue(el('fDepJh').value);
+  if(!Number.isSafeInteger(yj) || !Number.isSafeInteger(jh)){ alert('입금액을 확인해주세요.'); return; }
   commit({ t:'dep', ym:viewMonth, yj:yj, jh:jh });
 }
 
 function saveEventCfg(){
-  var target = Number(el('fEvTarget').value) || 0;
-  var each = Number(el('fEvEach').value) || 0;
-  if(target <= 0){ alert('목표 금액을 입력해주세요'); return; }
+  var target = amountValue(el('fEvTarget').value);
+  var each = amountValue(el('fEvEach').value);
+  if(!Number.isSafeInteger(target) || target <= 0 || !Number.isSafeInteger(each)){ alert('목표 금액과 월 입금액을 확인해주세요.'); return; }
   var a = D.eventCfg.anchor;
   // 처음 저장할 때는 오늘 이 금액을 가지고 있는 것으로 보고 계산을 시작함
   var anchor = a.date ? a : { date: todayStr(), balance: target };
@@ -2728,19 +2787,20 @@ function saveEventCfg(){
 }
 
 function saveFundGoal(){
-  commit({ t:'goal', l:'emergency', v:Number(el('fFundGoal').value) || 0 });
+  var amount = amountValue(el('fFundGoal').value);
+  if(!Number.isSafeInteger(amount)){ alert('목표 금액을 확인해주세요.'); return; }
+  commit({ t:'goal', l:'emergency', v:amount });
 }
 
 function reconcileEvent(){
   if(!D.eventCfg.target){ alert('먼저 목표 금액을 저장해주세요'); return; }
-  var v = prompt('경조사통장의 지금 실제 잔액(원)을 입력해주세요');
-  if(v == null) return;
-  if(!/\d/.test(v)){ alert('금액을 숫자로 입력해주세요'); return; }
-  var n = rawAmount(v);
-  if(!confirm('오늘(' + todayStr() + ') 실제 잔액 ' + fmtWon(n) + '으로 맞출까요?\n오늘까지의 지출은 이미 이 잔액에 반영된 것으로 보고, 내일부터 계산해요.')) return;
-  var c = D.eventCfg;
-  if(D.v2['eventcutover:main']) commit({t:'eventAnchor',anchor:{date:todayStr(),balance:n}});
-  else commit({ t:'ev', cfg:{ target:c.target, each:c.each, anchor:{ date: todayStr(), balance: n } } });
+  requestAmount('경조사통장 잔액 맞추기','경조사통장의 지금 실제 잔액',null,true,function(n){
+    var date = todayStr();
+    if(!confirm('오늘(' + date + ') 실제 잔액 ' + fmtWon(n) + '으로 맞출까요?\n오늘까지의 지출은 이미 이 잔액에 반영된 것으로 보고, 내일부터 계산해요.')) return;
+    var c = D.eventCfg;
+    if(D.v2['eventcutover:main']) commit({t:'eventAnchor',anchor:{date:date,balance:n}});
+    else commit({ t:'ev', cfg:{ target:c.target, each:c.each, anchor:{ date:date, balance:n } } });
+  });
 }
 
 function renderCatSettingsLists(){
@@ -2766,11 +2826,12 @@ function pickCardLedger(l){ settingsCardLedger = l; renderCardSettings(); }
 
 // 카드도 카테고리처럼 한 장씩 추가·삭제 op로 남김 (목록 통째로 저장하면 동시에 추가한 상대 카드가 사라짐)
 function addCard(){
-  var name = prompt('추가할 카드 이름 (' + LEDGER_NAMES[settingsCardLedger] + ')');
+  var who = settingsCardLedger;
+  var name = prompt('추가할 카드 이름 (' + LEDGER_NAMES[who] + ')');
   if(!name || !name.trim()) return;
-  var target = prompt('전월실적 기준액 (없으면 비워두세요)', '');
-  if(target === null) return;
-  commit({ t:'cardAdd', l:settingsCardLedger, card:{ id: uid(), name: name.trim(), target: rawAmount(target) } });
+  requestAmount('카드 실적 기준액','전월실적 기준액 (선택)',null,false,function(target){
+    commit({ t:'cardAdd', l:who, card:{ id:uid(), name:name.trim(), target:target || 0 } });
+  });
 }
 function removeCard(id){
   if(!confirm('"' + cardName(settingsCardLedger, id) + '" 카드를 삭제할까요? (기존 지출 기록은 유지돼요)')) return;
@@ -2804,6 +2865,12 @@ document.addEventListener('visibilitychange', function(){
   if(document.visibilityState !== 'visible' || !gasUrl()) return;
   if(pending.length){ flush(); return; }
   if(Date.now() - lastPullAt > 15000) pull().catch(function(){});
+});
+
+document.addEventListener('input', function(e){
+  if(!e.target.hasAttribute('data-amount')) return;
+  formatAmountField(e.target);
+  if(e.target.id === 'fAllowanceBalance') renderAllowanceOpeningTotal();
 });
 
 // 휴대폰에서 입력칸을 누르면 키보드 위로 하단 탭이 떠오르므로, 입력하는 동안은 탭을 숨김
