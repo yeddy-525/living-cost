@@ -122,7 +122,13 @@
   #planEditorFields{ display:grid; gap:10px; }
   .plan-amounts{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   .plan-row strong{ color:var(--ink); }
-  .plan-reminder{ color:var(--muted); font-size:12px; line-height:1.45; margin:4px 0; }
+  .plan-glance{ margin:4px 0; }
+  .plan-glance-row{ display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:2px 12px; padding:7px 0; font-size:13px; }
+  .plan-glance-row + .plan-glance-row{ border-top:1px solid var(--line-soft); }
+  .plan-glance-row small{ flex-basis:100%; color:var(--muted); font-size:12px; line-height:1.45; }
+  .plan-glance-row strong:last-of-type{ overflow-wrap:anywhere; }
+  #planItems summary{ color:var(--accent-ink); font-weight:700; padding:10px 0; }
+  .plan-tools{ display:flex; flex-wrap:wrap; gap:0 6px; }
   #transactionHeading h2{ margin:0; font-size:15px; }
   #bulkSave[hidden], #bulkOpen[hidden]{ display:none; }
   #fBulkText{ width:100%; border:1px solid var(--line); border-radius:10px; padding:9px; resize:vertical; background:var(--surface); color:var(--ink); font:inherit; }
@@ -135,7 +141,7 @@
   .personal-detail{ display:block; }
   .personal-detail summary{ color:var(--ink); padding:2px 0; }
   .allowance-form{ display:flex; flex-direction:column; gap:8px; }
-  #eventCutoverButton[hidden], #planItems[hidden]{ display:none; }
+  #eventCutoverButton[hidden], #planItems[hidden], #planSetup[hidden], #planSummary[hidden]{ display:none; }
   .allowance-form + .allowance-form{ border-top:1px solid var(--line); padding-top:12px; }
   .allowance-form h3{ margin:0; font-size:14px; }
   .field.allowance-cats{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
@@ -324,10 +330,13 @@
     </section>
 
     <section class="shared-plan" id="moneyPlan" aria-labelledby="moneyPlanTitle" hidden>
-      <div class="shared-head"><h2 id="moneyPlanTitle">이번 달 자금 계획</h2><button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),false)">기본 설정</button></div>
-      <p class="ledger-label" id="planSummary"></p>
-      <details class="shared-details" id="planItems"><summary>예정 금액과 이행 현황</summary><div id="planRows"></div></details>
-      <div id="planReminders"></div>
+      <div class="shared-head">
+        <h2 id="moneyPlanTitle">이번 달 투자·저축</h2>
+        <button type="button" class="shared-action" id="planSetup" onclick="openPlanEditor(curLedger(),false)" hidden>계획 설정</button>
+      </div>
+      <p class="ledger-label" id="planSummary" hidden></p>
+      <div class="plan-glance" id="planReminders"></div>
+      <details class="shared-details" id="planItems"><summary>자금 계획 관리</summary><div id="planRows"></div></details>
     </section>
 
     <details class="ledger personal-detail shared-details" id="personalFinance" hidden>
@@ -1145,6 +1154,7 @@ function renderSyncStatus(){
 
 // ── 탭 ──────────────────────────────────────────────────────────────────
 function setTab(t){
+  if(tab !== t) el('planItems').open = false;
   tab = t;
   activeFilter = 'all';
   activePay = 'all';
@@ -1655,11 +1665,14 @@ function renderPlanPanel(){
   var saved = D.v2[monthPlanKey(who,month)];
   var plan = saved || monthPlanDrafts(D,month)[who];
   var rows = el('planRows');
-  var reminders = el('planReminders');
-  reminders.innerHTML = '';
+  var summary = el('planSummary');
+  var glance = el('planReminders');
+  el('planSetup').hidden = !!plan;
   el('planItems').hidden = !plan;
+  summary.hidden = !!saved;
+  summary.textContent = plan ? '이 달 계획 미리보기' : '계획을 설정하면 투자·저축 진행 상황을 볼 수 있어요.';
   if(!plan){
-    el('planSummary').textContent = '이 달부터 이어갈 기본 계획을 설정해주세요.';
+    glance.innerHTML = '';
     rows.innerHTML = '';
     return;
   }
@@ -1670,36 +1683,41 @@ function renderPlanPanel(){
       }
     });
   }
-  var counts = {open:0,partial:0,done:0};
-  var missing = [];
-  rows.innerHTML = Object.keys(PLAN_LABELS).map(function(item){
-    var goal = planGoal(D,who,month,item,plan);
-    var actual = recordedPlanAmount(D,who,month,item);
-    var status = goal == null ? '목표 미설정' : (goal === 0 ? '예정 없음' : '미완료');
-    if(goal > 0){
-      if(actual >= goal){ counts.done++; status = '완료'; }
-      else if(actual > 0){ counts.partial++; status = '진행 중'; }
-      else counts.open++;
-      if(actual < goal && PLAN_SAVINGS.includes(item)){
-        missing.push(item === 'isa' && !actual ? '아직 이번 달 ISA에 투자하지 않았어요.' :
-          PLAN_LABELS[item] + ' ' + fmtWon(goal-actual) + (actual ? ' 남았어요.' : ' 이행 예정이에요.'));
-      }
-    }
-    return '<div class="shared-row plan-row"><div><strong>' + PLAN_LABELS[item] + '</strong><small class="num">예정 ' +
-      (goal == null ? '—' : fmtWon(goal)) + ' · 실제 ' + fmtWon(actual) + ' · ' + status +
-      '</small></div><button type="button" class="shared-action" data-item="' + item +
-      '" onclick="openPlanActual(curLedger(),this.dataset.item)">' +
-      (actual > 0 ? '기록 보기' : '기록하기') + '</button></div>';
-  }).join('') + '<button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),true)">이 달 계획 수정</button>' +
-    (!saved ? '<button type="button" class="shared-action" onclick="commit({t:\'planMonth\',month:viewMonth})">이 달 계획 확정</button>' : '');
-  el('planSummary').textContent = (saved ? '' : '미리보기 · ') + '완료 ' + counts.done + '건 · 진행 중 ' + counts.partial + '건 · 미완료 ' + counts.open + '건';
-  if(missing.length){
-    var first = missing.findIndex(function(line){ return line.includes('ISA'); });
-    if(first > 0) missing.unshift(missing.splice(first,1)[0]);
-    reminders.innerHTML = '<p class="plan-reminder">' + escapeHtml(missing[0]) + '</p>' +
-      (missing.length > 1 ? '<details class="shared-details"><summary>미완료 투자·저축 ' + (missing.length-1) + '건 더 보기</summary>' +
-        missing.slice(1).map(function(line){ return '<p class="plan-reminder">' + escapeHtml(line) + '</p>'; }).join('') + '</details>' : '');
+  var items = Object.keys(PLAN_LABELS).map(function(key){
+    return {key:key, goal:planGoal(D,who,month,key,plan), actual:recordedPlanAmount(D,who,month,key)};
+  });
+  var goals = items.filter(function(item){ return item.goal > 0 && PLAN_SAVINGS.includes(item.key); });
+  var isa = goals.find(function(item){ return item.key === 'isa'; });
+  var savings = goals.filter(function(item){ return item.key !== 'isa'; });
+  var remaining = savings.filter(function(item){ return item.actual < item.goal; });
+  var lines = [];
+  if(isa){
+    var note = !isa.actual ? '아직 이번 달 ISA에 투자하지 않았어요.' :
+      isa.actual >= isa.goal ? '목표 달성' : fmtWon(isa.goal-isa.actual) + ' 남았어요.';
+    lines.push('<div class="plan-glance-row"><strong>ISA 투자</strong><strong class="num">' +
+      fmtWon(isa.actual) + ' / ' + fmtWon(isa.goal) + '</strong><small>' + note + '</small></div>');
   }
+  if(savings.length){
+    lines.push('<div class="plan-glance-row"><strong>저축·통장 입금</strong><strong class="num">' +
+      (savings.length-remaining.length) + ' / ' + savings.length + '개 완료</strong>' +
+      (remaining.length ? '<small>남은 항목 · ' + remaining.map(function(item){ return PLAN_LABELS[item.key]; }).join(', ') + '</small>' : '') +
+      '</div>');
+  }
+  glance.innerHTML = lines.join('') || '<p class="ledger-label">이 달에 설정한 투자·저축 목표가 없어요.</p>';
+
+  rows.innerHTML = '<div class="plan-tools"><button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),true)">이 달 계획 수정</button>' +
+    '<button type="button" class="shared-action" onclick="openPlanEditor(curLedger(),false)">매달 기본 계획</button>' +
+    (!saved ? '<button type="button" class="shared-action" onclick="commit({t:\'planMonth\',month:viewMonth})">이 달 계획 확정</button>' : '') + '</div>' +
+    items.map(function(item){
+      var goal = item.goal, actual = item.actual;
+      var status = goal == null ? '' : goal === 0 ? ' · 예정 없음' :
+        actual >= goal ? ' · 완료' : actual > 0 ? ' · 진행 중' : ' · 미완료';
+      return '<div class="shared-row plan-row"><div><strong>' + PLAN_LABELS[item.key] + '</strong><small class="num">예정 ' +
+        (goal == null ? '미설정' : fmtWon(goal)) + ' · 기록 ' + fmtWon(actual) + status +
+        '</small></div><button type="button" class="shared-action" data-item="' + item.key +
+        '" onclick="openPlanActual(curLedger(),this.dataset.item)">' +
+        (actual > 0 ? '기록 보기' : '기록하기') + '</button></div>';
+    }).join('');
 }
 
 function showPlanDialog(title){
