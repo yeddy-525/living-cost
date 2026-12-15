@@ -78,7 +78,8 @@ async function verifySync(gasSource, htmlSource) {
     local.setItem('lc_gas_key', 'test-key');
     return new Function('localStorage', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'alert', 'document', script + `
       renderAll = renderSyncStatus = setSyncIndicator = function(){};
-      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance, commonBudgetInfo, scheduledExpenses, refundsForMonth, cardPerformanceExpenses,
+      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance, commonBudgetInfo, scheduledExpenses, refundsForMonth, cardPerformanceExpenses, allowanceInfo,
+        showPersonal: function(who,month){ tab = who; viewMonth = month; renderLedger(); return document; },
         showCommon: function(month){ viewMonth = month; renderCommonCard(); renderSharedPlan(); return document; },
         state: function(){ return D; }, queued: function(){ return pending.length; }, settled: function(){ return flushP; } };
     `)(local, (url, opts) => {
@@ -243,6 +244,47 @@ async function verifySync(gasSource, htmlSource) {
   common.commit({t: 'recurring', rule:{id:'water', from:'2027-03', disabled:true}});
   await common.settled();
   check(schedule('2027-03').length === 0 && schedule('2027-02').length === 1, 'ending a recurrence leaves past occurrence intact');
+
+  const allowance = client(transport);
+  await allowance.pull();
+  const info = (who, month) => allowance.allowanceInfo(allowance.state(), who, month);
+  const entry = (l,id,date,cat,amount,allowanceExclude=false) =>
+    allowance.commit({t:'ex', l, item:{...expense(id),date,cat,amount}, allowanceExclude});
+  check(info('yj','2027-01') === null, 'personal allowance is inactive before configuration');
+  allowance.commit({t:'allowance', l:'yj', setting:{start:'2027-01', balance:20000}});
+  allowance.commit({t:'allowance', l:'jh', setting:{start:'2026-12', balance:0}});
+  entry('yj','a-before','2026-12-31','커피',10000);
+  entry('yj','a-cafe','2027-01-02','커피',100000);
+  entry('yj','a-invest','2027-01-03','투자',200000);
+  entry('yj','a-fixed','2027-01-04','보험',100000);
+  entry('yj','a-excluded','2027-01-05','커피',40000,true);
+  entry('jh','a-other','2026-12-31','식비',10000);
+  allowance.commit({t:'allowanceCats', l:'yj', month:'2027-02', cats:['식비','투자']});
+  entry('yj','a-feb-food','2027-02-01','식비',540000);
+  entry('yj','a-feb-coffee','2027-02-01','커피',39000);
+  entry('yj','a-feb-invest','2027-02-01','투자',200000);
+  entry('yj','a-march','2027-03-01','식비',50000);
+  await allowance.settled();
+  const jan = info('yj','2027-01');
+  const feb = info('yj','2027-02');
+  check(info('yj','2026-12') === null && jan.base === 300000 && jan.carry === 20000 && jan.spent === 100000 && jan.remaining === 220000, 'first month uses opening balance and excludes older, fixed, investment and flagged transactions');
+  check(feb.carry === 220000 && feb.spent === 540000 && feb.remaining === -20000 && feb.usage > 100, 'future selection affects only its effective month, including an explicit overspend');
+  check(info('yj','2027-03').carry === 0 && info('yj','2027-03').remaining === 250000 && info('yj','2027-05').carry === 550000, 'no negative carry and positive balances accumulate through an empty month');
+  check(info('jh','2027-01').carry === 290000 && info('jh','2027-01').spent === 0, 'separate ledger carries across December and January');
+  check(!allowance.showPersonal('yj','2027-02').getElementById('personalFinance').hidden &&
+    allowance.showPersonal('yj','2027-02').getElementById('ledgerCard').innerHTML.includes('20,000원 초과'), 'personal dashboard shows overspend and retains existing finance details');
+  check(read().v2['allowanceexpense:yj:a-excluded'].excluded && read().v2['allowancecats:yj:2027-02'].cats.includes('식비'), 'allowance metadata persists to Sheets model');
+  entry('yj','a-cafe','2027-01-02','커피',110000);
+  await allowance.settled();
+  check(info('yj','2027-02').carry === 210000 && info('yj','2027-02').remaining === -30000, 'backdated update recomputes carry');
+  allowance.commit({t:'allowanceCats', l:'yj', month:'2027-04', cats:[]});
+  entry('yj','a-april','2027-04-01','식비',50000);
+  allowance.commit({t:'exDel', l:'yj', id:'a-excluded'});
+  await allowance.settled();
+  check(info('yj','2027-04').spent === 0 && !read().v2['allowanceexpense:yj:a-excluded'], 'empty category selection is preserved and deleting a transaction removes the exclusion');
+  const secondDevice = client(transport);
+  await secondDevice.pull();
+  check(secondDevice.allowanceInfo(secondDevice.state(),'yj','2027-02').remaining === -30000, 'allowance state and derived carry load on another device');
 
   let writes = 0;
   const busy = client(opts => {
