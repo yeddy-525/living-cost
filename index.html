@@ -97,6 +97,27 @@
   .pace-badge.daily{ background:var(--accent-soft); color:var(--accent-ink); }
   .pace-badge.daily b{ font-weight:700; }
   .ledger-empty{ font-size:12px; color:var(--muted-2); }
+  .available{ font-size:clamp(25px, 8vw, 32px); }
+  .available.over{ color:var(--over); }
+  .budget-legend{ display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:0; font-size:12px; color:var(--muted); }
+  .budget-legend dd{ margin:3px 0 0; color:var(--ink); font-weight:700; overflow-wrap:anywhere; }
+  .shared-plan{ border-top:1px solid var(--line); padding-top:10px; }
+  .shared-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .shared-plan h2{ margin:0; font-size:15px; }
+  .shared-plan p{ margin:6px 0; }
+  .shared-row{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:8px; padding:8px 0; border-bottom:1px solid var(--line-soft); }
+  .shared-row > div:first-child{ flex:1 1 120px; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+  .shared-row small{ display:block; margin-top:3px; color:var(--muted); }
+  .shared-action{ padding:0 6px; min-height:44px; border:0; background:none; color:var(--accent-ink); font-size:12px; font-weight:700; cursor:pointer; }
+  .shared-details{ font-size:12px; color:var(--muted); }
+  .shared-details summary{ padding:7px 0; cursor:pointer; }
+  .field select{ width:100%; min-height:42px; border:1px solid var(--line); border-radius:10px; padding:8px; background:var(--surface); color:var(--ink); font:inherit; }
+  .field .checkbox-label{ display:flex; align-items:center; gap:8px; min-height:44px; color:var(--ink); }
+  .field input[type="checkbox"]{ width:auto; accent-color:var(--accent); }
+  .shared-plan[hidden], #commonExpenseFields[hidden], #fSharedCardField[hidden], #stopRule[hidden]{ display:none; }
+  #ruleOverlay{ width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; padding:0; background:transparent; }
+  #ruleOverlay[open]{ display:block; }
+  #ruleOverlay::backdrop{ background:transparent; }
 
   .donut-card{ background:var(--surface); border:1px solid var(--line-soft); border-radius:16px; padding:14px; display:flex; gap:16px; align-items:center; }
   .donut{ width:82px; height:82px; border-radius:50%; flex:none; position:relative; }
@@ -269,6 +290,18 @@
 
     <div class="ledger" id="ledgerCard"></div>
 
+    <section class="shared-plan" id="scheduledPanel" hidden aria-labelledby="scheduledTitle">
+      <div class="shared-head"><h2 id="scheduledTitle">아직 내야 할 정기 지출</h2><button type="button" class="shared-action" onclick="openRuleEditor()">+ 정기 지출 등록</button></div>
+      <div id="scheduledPending"></div>
+      <details class="shared-details" id="scheduledPaidGroup"><summary id="scheduledPaidLabel">결제 완료</summary><div id="scheduledPaid"></div></details>
+    </section>
+
+    <section class="shared-plan" id="refundPanel" hidden aria-labelledby="refundTitle">
+      <div class="shared-head"><h2 id="refundTitle">공금 입금 필요 내역</h2></div>
+      <div id="refundPending"></div>
+      <details class="shared-details" id="refundPaidGroup"><summary id="refundPaidLabel">입금 확인</summary><div id="refundPaid"></div></details>
+    </section>
+
     <div class="donut-card" id="donutCard"></div>
 
     <div class="chip-row" id="filterChips"></div>
@@ -371,7 +404,7 @@
 
     <div class="field">
       <label>날짜</label>
-      <input type="date" id="fDate">
+      <input type="date" id="fDate" onchange="renderEntrySchedule()">
     </div>
     <div class="field">
       <label>금액</label>
@@ -391,11 +424,38 @@
       <div class="chip-row" id="payChipRow"></div>
       <div class="chip-row" id="cardChipRow" style="display:none;"></div>
     </div>
+    <details class="shared-details" id="commonExpenseFields" hidden>
+      <summary>정기 지출 연결 · 개인 선결제</summary>
+      <div class="field" id="fScheduleField"><label for="fSchedule">정기 지출 연결</label><select id="fSchedule"></select></div>
+      <div class="field" id="fSharedPayerField">
+        <label for="fSharedPayer">먼저 결제한 사람</label>
+        <select id="fSharedPayer" onchange="renderSharedPayment(true)">
+          <option value="">공통통장에서 결제</option><option value="yj">예진</option><option value="jh">재하</option>
+        </select>
+      </div>
+      <div class="field" id="fSharedCardField" hidden><label for="fSharedCard">개인 신용카드</label><select id="fSharedCard"></select></div>
+    </details>
     <div class="hint" id="incomeHint" style="display:none;"></div>
 
     <button class="btn-primary btn-save" onclick="saveEntry()">저장</button>
   </div>
 </div>
+
+<dialog class="overlay" id="ruleOverlay" aria-labelledby="ruleTitle" oncancel="event.preventDefault(); closeRuleEditor()">
+  <div class="dim" onclick="closeRuleEditor()"></div>
+  <form class="sheet" onsubmit="saveRule(event)">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title"><span id="ruleTitle">정기 지출 등록</span><button type="button" class="shared-action" onclick="closeRuleEditor()">닫기</button></div>
+    <div class="field"><label for="fRuleName">항목명</label><input id="fRuleName" required maxlength="100" autocomplete="off"></div>
+    <div class="field"><label for="fRuleCat">카테고리</label><select id="fRuleCat" required></select></div>
+    <div class="field"><label for="fRuleStart">적용월</label><input type="month" id="fRuleStart" required placeholder="YYYY-MM"></div>
+    <div class="field"><label for="fRuleDay">매달 결제일 (일)</label><input type="number" id="fRuleDay" required min="1" max="31" step="1" inputmode="numeric"></div>
+    <div class="field"><label for="fRuleAmount">예정 금액 (모르면 비워두세요)</label><input type="number" id="fRuleAmount" min="0" step="1" inputmode="numeric"></div>
+    <div class="field"><label for="fRuleEnd">마지막 결제월 (선택)</label><input type="month" id="fRuleEnd" placeholder="YYYY-MM"></div>
+    <button type="button" id="stopRule" class="shared-action" onclick="stopRecurring()" hidden>이 달부터 예정에서 빼기</button>
+    <button class="btn-primary btn-save">저장</button>
+  </form>
+</dialog>
 
 <script>
 'use strict';
@@ -410,7 +470,7 @@ var SYNCED_KEY = 'lc_synced';
 var LAST_PAY_KEY = 'lc_last_pay';
 
 // 서버(Code.gs)가 이 버전보다 옛것이면 새 필드를 저장하지 못하고 조용히 버리므로, 올리지 않고 변경을 기기에 보관함
-var SCHEMA_REQUIRED = 6;
+var SCHEMA_REQUIRED = 7;
 var MAX_CONFLICT_RETRIES = 2;
 
 var COLOR_COUNT = 16; // --cc1..--cc16
@@ -442,6 +502,7 @@ var activeFilter = 'all';
 var activePay = 'all';
 var entryMode = 'expense';
 var editingId = null; // null이면 새 항목 추가, 값이 있으면 해당 id의 항목을 수정 중
+var editingRule = null, ruleFocus = null;
 var selectedCat = null;
 var catsExpanded = false; // 지출 시트에서 "더보기"를 눌렀는지. 시트를 새로 열 때 접힘
 var selectedPay = null;
@@ -515,14 +576,16 @@ function catList(){ return catsOf(D, curLedger()); }
 
 // ── 공통통장 입금 ─────────────────────────────────────────────────────────
 // 입금은 매달 정액이라, 그 달에 따로 입력하지 않았으면 가장 가까운 이전 달 금액이 이어짐
-function effDeposit(ymStr){
-  var keys = Object.keys(D.deposits).filter(function(k){ return k <= ymStr; }).sort();
-  return keys.length ? D.deposits[keys[keys.length - 1]] : null;
+function effDeposit(ymStr, d){
+  d = d || D;
+  var keys = Object.keys(d.deposits).filter(function(k){ return k <= ymStr; }).sort();
+  return keys.length ? d.deposits[keys[keys.length - 1]] : null;
 }
-function budgetForMonth(ymStr){
-  if(D.budgets[ymStr]) return D.budgets[ymStr];
-  if(D.deposits[ymStr]) return 0; // 이 달은 0원으로 직접 입력한 것
-  var e = effDeposit(ymStr);
+function budgetForMonth(ymStr, d){
+  d = d || D;
+  if(d.budgets[ymStr]) return d.budgets[ymStr];
+  if(d.deposits[ymStr]) return 0; // 이 달은 0원으로 직접 입력한 것
+  var e = effDeposit(ymStr,d);
   return e ? e.yj + e.jh : 0;
 }
 
@@ -605,6 +668,7 @@ function normalize(d){
   if(d.goals.emergency == null) d.goals.emergency = DEFAULT_FUND_GOAL; // 0은 "목표 없음"으로 직접 저장한 값이라 그대로 둠
   d.goals.emergency = Number(d.goals.emergency) || 0;
 
+  d.v2 = d.v2 || {};
   d._savedAt = d._savedAt || 0;
   return d;
 }
@@ -621,8 +685,23 @@ function upsert(arr, item){
 function applyOp(d, op){
   var l = op.l, b;
   if(!isCommon(l) && !(d.ledgers && d.ledgers[l])) return; // 알 수 없는 장부
-  if(op.t === 'ex') upsert(bucket(d, l).expenses, op.item);
-  else if(op.t === 'exDel'){ b = bucket(d, l); b.expenses = b.expenses.filter(function(x){ return x.id !== op.id; }); }
+  if(op.t === 'ex'){
+    upsert(bucket(d, l).expenses, op.item);
+    if(isCommon(l) && op.shared) applySharedExpense(d, op.item, op.shared);
+  }
+  else if(op.t === 'exDel'){
+    b = bucket(d, l); b.expenses = b.expenses.filter(function(x){ return x.id !== op.id; });
+    if(isCommon(l)) delete d.v2['expense:' + op.id];
+  }
+  else if(op.t === 'recurring') d.v2['rule:' + op.rule.id + ':' + op.rule.from] = op.rule;
+  else if(op.t === 'refund'){
+    var item = d.expenses.find(function(x){ return x.id === op.id; });
+    var shared = d.v2['expense:' + op.id];
+    if(item && shared && shared.payer === op.payer && item.amount === op.amount){
+      shared.refundDate = op.date;
+      shared.refundAmount = op.date ? op.amount : null;
+    }
+  }
   else if(op.t === 'in') upsert(bucket(d, l).income, op.item);
   else if(op.t === 'inDel'){ b = bucket(d, l); b.income = b.income.filter(function(x){ return x.id !== op.id; }); }
   else if(op.t === 'dep'){ d.deposits[op.ym] = { yj: op.yj, jh: op.jh }; d.budgets[op.ym] = op.yj + op.jh; } // 0원도 직접 입력한 값으로 남겨야 이전 달 금액이 이어지지 않음
@@ -704,7 +783,7 @@ function fetchRemote(){
 }
 
 function postRemote(d){
-  var body = JSON.stringify(Object.assign({}, d, { _key: gasKey(), _expectedRev: d._rev }));
+  var body = JSON.stringify(Object.assign({}, d, { _key: gasKey(), _expectedRev: d._rev, _writeV2: true }));
   return timedFetch(gasUrl(), { method:'POST', headers:{ 'Content-Type':'text/plain' }, body: body }).then(function(r){
     if(!r || !r.ok) throw new Error((r && r.error) || 'bad response');
     if(!Number.isSafeInteger(r._rev) || r._rev !== d._rev + 1) throw new Error('schema');
@@ -858,6 +937,7 @@ function renderAll(){
   if(tab === 'settings'){ renderSettingsLive(); return; }
   el('monthLabel').textContent = monthLabel(viewMonth);
   renderLedger();
+  renderSharedPlan();
   renderDonut();
   renderFilterChips();
   renderPayChips();
@@ -884,65 +964,261 @@ function renderLedger(){
 }
 
 function renderCommonCard(){
-  var list = ledgerExpenses(viewMonth);
-  var spent = sumAmount(list);
-  var budget = budgetForMonth(viewMonth);
-  // 수입(앱테크 등)은 예산과 별개라서 게이지/남은 돈 계산엔 안 들어가고, 위쪽 라벨에만 참고로 표시함
-  var incomeSum = sumAmount(ledgerIncome(viewMonth));
-  var card = el('ledgerCard');
+  var month = viewMonth;
+  var info = commonBudgetInfo(D, month);
+  var known = Object.prototype.hasOwnProperty.call(D.budgets, month) || !!effDeposit(month);
+  var income = sumAmount(ledgerIncome(month));
+  var budget = info.budget;
+  var total = budget + income - info.spent;
+  var dep = D.deposits[month] || effDeposit(month);
+  var split = dep && dep.yj + dep.jh === budget ? '<div class="ledger-label num">예진 ' + fmtWon(dep.yj) + ' · 재하 ' + fmtWon(dep.jh) + '</div>' : '';
+  var usage = budget > 0 ? ' · ' + Math.round(info.spent / budget * 100) + '% 사용' : '';
+  var available = info.available;
+  var scale = Math.max(budget, info.spent + info.planned, 1);
+  var track = [[info.spent,'--accent'], [info.planned,'--fixed'], [Math.max(0, available),'--line']]
+    .map(function(segment){
+      return '<i style="width:' + (100 * segment[0] / scale) + '%;background:var(' + segment[1] + ')"></i>';
+    }).join('');
+  var label = !known ? '예산 설정 필요' : (available < 0 ? fmtWon(-available) + ' 부족' : fmtWon(available));
+  var daily = known && available >= 0 && month === ym(new Date())
+    ? '<div class="ledger-label">오늘부터 하루 ' + fmtWon(Math.floor(available / (daysInMonth(month) - new Date().getDate() + 1))) + ' 쓸 수 있어요</div>' : '';
+  el('ledgerCard').innerHTML = '<div class="ledger-label">사용 가능 생활비</div>' +
+    '<div class="ledger-amt available num' + (known && available < 0 ? ' over' : '') + '">' + label + '</div>' +
+    '<div class="ledger-track stack" aria-hidden="true">' + track + '</div>' +
+    '<dl class="budget-legend num"><div><dt>사용 완료</dt><dd>' + fmtWon(info.spent) + '</dd></div>' +
+    '<div><dt>결제 예정</dt><dd>' + fmtWon(info.planned) + '</dd></div>' +
+    '<div><dt>사용 가능</dt><dd>' + (known ? fmtWon(Math.max(0, available)) : '—') + '</dd></div></dl>' +
+    (info.unknown ? '<div class="ledger-label">금액 미정 ' + info.unknown + '건은 가용액에서 아직 차감되지 않았어요.</div>' : '') +
+    daily + '<details class="shared-details"><summary>예산과 통장 총액</summary>' +
+    '<div class="ledger-label num">월 예산 ' + (known ? fmtWon(budget) : '미설정') + ' · 수입 ' + fmtWon(income) +
+    ' · 총액 ' + fmtWon(total) + usage + '</div>' + split + '</details>';
+}
 
-  if(!budget){
-    var totalNoBudget = incomeSum - spent;
-    card.innerHTML =
-      '<div class="ledger-label ledger-label-row"><span>이번 달 입금액이 아직 없어요</span><span class="total num' + (totalNoBudget < 0 ? ' over' : '') + '">총액 ' + fmtWon(totalNoBudget) + '</span></div>' +
-      '<div class="ledger-amt num">' + fmtWon(spent) + '<span class="u">썼어요</span></div>' +
-      '<div class="ledger-empty">설정에서 이번 달 입금액을 입력하면 게이지가 표시돼요</div>';
+// ── 공통 정기 지출과 개인 선결제 ──────────────────────────────────────
+function applySharedExpense(d, item, shared){
+  var key = 'expense:' + item.id;
+  var previous = d.v2[key] || {};
+  var month = item.date.slice(0,7);
+  var rule = shared.month === month ? shared.rule : '';
+  var alreadyLinked = rule && d.expenses.some(function(e){
+    var other = d.v2['expense:' + e.id];
+    return e.id !== item.id && e.date.slice(0,7) === month && other && other.rule === rule && other.month === month;
+  });
+  if(alreadyLinked) rule = '';
+  var payer = supportsCards(shared.payer) ? shared.payer : '';
+  if(!rule && !payer){ delete d.v2[key]; return; }
+  var stillConfirmed = payer && previous.payer === payer && previous.refundAmount === item.amount;
+  d.v2[key] = {
+    rule:rule, month:rule ? month : '', payer:payer, card:payer && item.pay === '신용카드' ? shared.card : '',
+    refundDate:stillConfirmed ? previous.refundDate : '', refundAmount:stillConfirmed ? previous.refundAmount : null
+  };
+}
+
+function scheduledExpenses(d, month){
+  var rules = new Map();
+  var paid = new Map();
+  Object.keys(d.v2).forEach(function(key){
+    if(!key.startsWith('rule:')) return;
+    var rule = d.v2[key];
+    if(rule.from > month) return;
+    var previous = rules.get(rule.id);
+    if(!previous || previous.from < rule.from) rules.set(rule.id, rule);
+  });
+  d.expenses.forEach(function(e){
+    var shared = d.v2['expense:' + e.id];
+    if(shared && shared.rule && shared.month === month && e.date.slice(0,7) === month) paid.set(shared.rule, e);
+  });
+  return Array.from(rules.values()).filter(function(rule){
+    return !rule.disabled && (!rule.until || month <= rule.until);
+  }).map(function(rule){
+    return { rule:rule, due:month + '-' + String(Math.min(rule.day, daysInMonth(month))).padStart(2,'0'), paid:paid.get(rule.id) };
+  }).sort(function(a,b){ return a.due.localeCompare(b.due) || a.rule.name.localeCompare(b.rule.name); });
+}
+
+function commonBudgetInfo(d, month){
+  var open = scheduledExpenses(d, month).filter(function(x){ return !x.paid; });
+  var known = open.filter(function(x){ return x.rule.amount !== null; });
+  var planned = known.reduce(function(sum,x){ return sum + x.rule.amount; }, 0);
+  var spent = sumAmount(d.expenses.filter(function(e){ return e.date.slice(0,7) === month; }));
+  var budget = budgetForMonth(month,d);
+  return { spent:spent, planned:planned, unknown:open.length-known.length, budget:budget, available:budget-spent-planned };
+}
+
+function cardPerformanceExpenses(d, who, month){
+  var own = d.ledgers[who].expenses.filter(function(e){ return e.date.slice(0,7) === month; });
+  var shared = d.expenses.filter(function(e){
+    var meta = d.v2['expense:' + e.id];
+    return e.date.slice(0,7) === month && e.pay === '신용카드' && meta && meta.payer === who && meta.card;
+  }).map(function(e){ return Object.assign({}, e, {card:d.v2['expense:' + e.id].card}); });
+  return own.concat(shared);
+}
+
+function refundsForMonth(d, month){
+  return d.expenses.filter(function(e){
+    var shared = d.v2['expense:' + e.id];
+    return shared && shared.payer && e.date.slice(0,7) <= month;
+  }).map(function(e){
+    var shared = d.v2['expense:' + e.id];
+    return { expense:e, payer:shared.payer, paid:shared.refundDate && shared.refundAmount === e.amount ? shared.refundDate : '' };
+  }).filter(function(r){
+    return !r.paid || r.expense.date.slice(0,7) === month || r.paid.slice(0,7) === month;
+  }).sort(function(a,b){ return byDateDesc(a.expense,b.expense); });
+}
+
+function renderSharedPlan(){
+  var common = isCommon(curLedger());
+  el('scheduledPanel').hidden = el('refundPanel').hidden = !common;
+  if(!common) return;
+  var schedules = scheduledExpenses(D, viewMonth);
+  var open = schedules.filter(function(e){ return !e.paid; });
+  var done = schedules.filter(function(e){ return e.paid; });
+  function scheduleRow(entry){
+    var r = entry.rule, id = attr(r.id);
+    var amount = entry.paid ? fmtWon(entry.paid.amount) : (r.amount === null ? '금액 미정' : fmtWon(r.amount));
+    var info = entry.paid ? escapeHtml(entry.paid.date) : entry.due.slice(5).replace('-', '/');
+    return '<div class="shared-row"><div><strong>' + escapeHtml(r.name) + '</strong><small class="num">' + info + ' · ' + amount + '</small></div>' +
+      (entry.paid
+        ? '<button class="shared-action" data-id="' + attr(entry.paid.id) + '" onclick="openEditExpense(this.dataset.id)">거래 보기</button>'
+        : '<button class="shared-action" data-id="' + id + '" onclick="recordScheduled(this.dataset.id)">지출 등록</button>') +
+      '<button class="shared-action" data-id="' + id + '" onclick="openRuleEditor(this.dataset.id)">예정 수정</button></div>';
+  }
+  el('scheduledPending').innerHTML = open.length ? open.map(scheduleRow).join('') : '<p class="ledger-label">남은 정기 지출이 없어요.</p>';
+  el('scheduledPaidGroup').hidden = !done.length;
+  el('scheduledPaidLabel').textContent = '결제 완료 ' + done.length + '건';
+  el('scheduledPaid').innerHTML = done.map(scheduleRow).join('');
+
+  var refunds = refundsForMonth(D, viewMonth);
+  var outstanding = refunds.filter(function(r){ return !r.paid; });
+  var confirmed = refunds.filter(function(r){ return r.paid; });
+  function refundRow(r){
+    var e = r.expense;
+    return '<div class="shared-row"><div><strong>' + escapeHtml(e.name) + '</strong><small class="num">' +
+      LEDGER_NAMES[r.payer] + ' · ' + escapeHtml(e.date) + ' · ' + fmtWon(e.amount) + (r.paid ? ' · ' + escapeHtml(r.paid) + ' 입금' : '') + '</small></div>' +
+      '<button class="shared-action" data-id="' + attr(e.id) + '" data-paid="' + (r.paid ? '1' : '0') +
+      '" onclick="confirmRefund(this.dataset.id,this.dataset.paid===\'1\')">' + (r.paid ? '확인 취소' : '입금 확인') + '</button></div>';
+  }
+  el('refundPending').innerHTML = outstanding.length ? outstanding.map(refundRow).join('') : '<p class="ledger-label">돌려줄 공금이 없어요.</p>';
+  el('refundPaidGroup').hidden = !confirmed.length;
+  el('refundPaidLabel').textContent = '입금 확인 ' + confirmed.length + '건';
+  el('refundPaid').innerHTML = confirmed.map(refundRow).join('');
+}
+
+function optionHtml(value, label){
+  return '<option value="' + attr(value) + '">' + escapeHtml(label) + '</option>';
+}
+
+function resetSharedFields(){
+  el('commonExpenseFields').open = false;
+  el('fSchedule').value = '';
+  el('fSharedPayer').value = '';
+  el('fSharedCard').innerHTML = '';
+}
+
+function renderEntrySchedule(){
+  var field = el('fSchedule');
+  var month = el('fDate').value.slice(0,7);
+  var current = field.dataset.month === month ? field.value : '';
+  var entries = isCommon(curLedger()) && entryMode === 'expense' && month ? scheduledExpenses(D, month) : [];
+  var available = entries.filter(function(e){ return !e.paid || e.paid.id === editingId; });
+  field.innerHTML = optionHtml('', '연결 안 함') + available.map(function(e){
+    return optionHtml(e.rule.id, e.due.slice(8) + '일 · ' + e.rule.name);
+  }).join('');
+  field.dataset.month = month;
+  if(available.some(function(e){ return e.rule.id === current; })) field.value = current;
+}
+
+function renderSharedPayment(reset, selected){
+  var who = el('fSharedPayer').value;
+  var active = isCommon(curLedger()) && entryMode === 'expense' && supportsCards(who) && selectedPay === '신용카드';
+  var field = el('fSharedCard');
+  var current = selected || (reset ? '' : field.value);
+  el('fSharedCardField').hidden = !active;
+  if(!active){ field.innerHTML = ''; return; }
+  var cards = D.ledgers[who].cards;
+  field.innerHTML = optionHtml('', '카드 선택 안 함') + cards.map(function(c){ return optionHtml(c.id, c.name); }).join('');
+  if(current && !cards.some(function(c){ return c.id === current; })) field.innerHTML += optionHtml(current, '카드(삭제됨)');
+  field.value = current;
+}
+
+function recordScheduled(id){
+  if(!canEdit()) return;
+  var entry = scheduledExpenses(D, viewMonth).find(function(e){ return e.rule.id === id && !e.paid; });
+  if(!entry) return;
+  var r = entry.rule;
+  openAddSheet();
+  el('fDate').value = entry.due;
+  el('fName').value = r.name;
+  el('fAmount').value = r.amount > 0 ? r.amount.toLocaleString() : '';
+  pickCat(r.cat);
+  renderEntrySchedule();
+  el('fSchedule').value = id;
+  el('commonExpenseFields').open = true;
+  el('fAmount').focus();
+}
+
+function openRuleEditor(id){
+  if(!canEdit()) return;
+  var entry = id ? scheduledExpenses(D, viewMonth).find(function(e){ return e.rule.id === id; }) : null;
+  if(id && !entry) return;
+  editingRule = entry ? entry.rule : null;
+  var r = editingRule;
+  var categories = catsOf(D,'common').slice();
+  if(r && !categories.includes(r.cat)) categories.push(r.cat);
+  el('fRuleCat').innerHTML = optionHtml('', '카테고리 선택') + categories.map(function(c){ return optionHtml(c,c); }).join('');
+  el('ruleTitle').textContent = r ? '정기 지출 수정' : '정기 지출 등록';
+  el('fRuleName').value = r ? r.name : '';
+  el('fRuleCat').value = r ? r.cat : '';
+  el('fRuleStart').value = viewMonth;
+  el('fRuleStart').readOnly = !!r;
+  el('fRuleDay').value = r ? r.day : '';
+  el('fRuleAmount').value = r && r.amount !== null ? r.amount : '';
+  el('fRuleEnd').value = r ? r.until : '';
+  el('stopRule').hidden = !r;
+  ruleFocus = document.activeElement;
+  el('ruleOverlay').classList.add('open');
+  el('ruleOverlay').showModal();
+  el('fRuleName').focus();
+}
+
+function closeRuleEditor(){
+  el('ruleOverlay').close();
+  el('ruleOverlay').classList.remove('open');
+  editingRule = null;
+  if(ruleFocus && ruleFocus.isConnected) ruleFocus.focus();
+  ruleFocus = null;
+}
+
+function saveRule(event){
+  event.preventDefault();
+  var name = el('fRuleName').value.trim();
+  var cat = el('fRuleCat').value;
+  var from = el('fRuleStart').value, until = el('fRuleEnd').value;
+  var day = Number(el('fRuleDay').value);
+  var raw = el('fRuleAmount').value;
+  var amount = raw === '' ? null : Number(raw);
+  var validMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+  if(!name || !cat || !validMonth.test(from) || (until && (!validMonth.test(until) || until < from)) ||
+     !Number.isInteger(day) || day < 1 || day > 31 || (amount !== null && (!Number.isSafeInteger(amount) || amount < 0))){
+    alert('항목명, 카테고리, 적용월, 결제일과 금액을 확인해주세요.');
     return;
   }
+  var id = editingRule ? editingRule.id : uid();
+  if(commit({t:'recurring', rule:{ id:id, from:from, until:until, name:name, cat:cat, day:day, amount:amount }})) closeRuleEditor();
+}
 
-  var pct = Math.min(999, Math.round(spent / budget * 100));
-  var isCurrentMonth = viewMonth === ym(today);
+function stopRecurring(){
+  var rule = editingRule;
+  if(!rule || !confirm(monthLabel(viewMonth) + '부터 예정에서 뺄까요? 등록된 거래는 남아요.')) return;
+  if(commit({t:'recurring', rule:{ id:rule.id, from:viewMonth, disabled:true }})) closeRuleEditor();
+}
 
-  // 날짜 페이스(지난 비율 vs 오늘 날짜 비율) 비교는 고정비처럼 뭉텅이로 나가는 지출이 있으면
-  // 실제 습관과 무관하게 튀어서 "이상하게" 느껴진다는 피드백으로 폐기함(2026-08-07).
-  // 대신 "오늘부터 남은 기간 동안 하루에 얼마씩 쓸 수 있는지"를 그때그때 다시 계산해서 보여줌 —
-  // 판정(빠르다/느리다)이 아니라 정보라서, 고정비가 갑자기 나가서 하루 예산이 훅 줄어도 자연스러움
-  var fillColor = 'var(--pos)';
-  var badgeHtml = '';
-  if(spent > budget){
-    fillColor = 'var(--over)';
-    badgeHtml = '<div class="pace-badge over">▲ 예산 초과</div>';
-  } else if(isCurrentMonth){
-    var daysRemaining = daysInMonth(viewMonth) - today.getDate() + 1;
-    var dailyAllowance = (budget - spent) / daysRemaining;
-    badgeHtml = '<div class="pace-badge daily">오늘부터 하루 <b class="num">' + fmtWon(dailyAllowance) + '</b> 쓸 수 있어요</div>';
-  }
-
-  var budgetLabel = '이번 달 예산 <span class="num">' + budget.toLocaleString() + '</span>원';
-  if(incomeSum > 0){
-    budgetLabel += ' <span style="color:var(--pos);">+ 수입 ' + incomeSum.toLocaleString() + '원</span>';
-  }
-  var total = budget + incomeSum - spent; // 통장에 실제 남아있어야 할 금액 (실제 통장 잔액과 맞춰보는 용도)
-  var dep = D.deposits[viewMonth] || effDeposit(viewMonth);
-  var depHtml = (dep && dep.yj + dep.jh === budget) ? '<div class="ledger-label num">입금 예진 ' + dep.yj.toLocaleString() + '원 + 재하 ' + dep.jh.toLocaleString() + '원</div>' : '';
-
-  card.innerHTML =
-    '<div class="ledger-label ledger-label-row"><span>' + budgetLabel + '</span><span class="total num' + (total < 0 ? ' over' : '') + '">총액 ' + fmtWon(total) + '</span></div>' +
-    depHtml +
-    '<div class="ledger-amt num">' + fmtWon(spent) + '<span class="u">썼어요</span></div>' +
-    badgeHtml +
-    '<div class="ledger-track">' +
-      '<div class="ledger-fill" style="width:0%; background:' + fillColor + ';" id="ledgerFillEl"></div>' +
-    '</div>' +
-    '<div class="ledger-foot num">' +
-      '<span>' + fmtWon(Math.max(0, budget - spent)) + ' 남음</span>' +
-      '<span>' + pct + '% 사용</span>' +
-    '</div>';
-
-  requestAnimationFrame(function(){
-    var fillEl = el('ledgerFillEl');
-    if(fillEl) fillEl.style.width = Math.min(100, pct) + '%';
-  });
+function confirmRefund(id, undo){
+  var e = D.expenses.find(function(x){ return x.id === id; });
+  var shared = D.v2['expense:' + id];
+  if(!e || !shared || !shared.payer) return;
+  var promptText = undo ? '입금 확인을 취소할까요?' :
+    LEDGER_NAMES[shared.payer] + '에게 ' + fmtWon(e.amount) + '을 입금했나요?';
+  if(confirm(promptText)) commit({t:'refund', id:id, payer:shared.payer, amount:e.amount, date:undo ? '' : todayStr()});
 }
 
 // 개인 장부 상단 카드: 월급 등 수입에서 공통통장 입금(설정의 입금액이 자동으로 들어옴)과 지출을 뺀 남은 돈
@@ -981,7 +1257,7 @@ function renderPersonalCard(who){
 function cardPerfHtml(who){
   var cards = D.ledgers[who].cards;
   if(!cards.length) return '';
-  var list = ledgerExpenses(viewMonth);
+  var list = cardPerformanceExpenses(D, who, viewMonth);
   return '<div class="card-perf">' + cards.map(function(c){
     var used = sumAmount(list.filter(function(e){ return e.pay === '신용카드' && e.card === c.id; }));
     var pct = c.target > 0 ? Math.min(100, used / c.target * 100) : 0;
@@ -1158,6 +1434,10 @@ function setPay(p){ activePay = activePay === p ? 'all' : p; renderPayChips(); r
 // 개인 장부 지출 줄의 결제수단 표시 (신용카드는 카드명). 공통통장은 결제수단 필터가 있어서 줄에는 안 보여줌
 function pmHtml(e){
   var l = curLedger();
+  if(isCommon(l)){
+    var shared = D.v2['expense:' + e.id];
+    return shared && shared.payer ? '<span class="pm">' + LEDGER_NAMES[shared.payer] + ' 선결제</span>' : '';
+  }
   if(!supportsCards(l) || !e.pay) return '';
   var text = (e.pay === '신용카드' && e.card) ? cardName(l, e.card) : e.pay;
   return '<span class="pm">' + escapeHtml(text) + '</span>';
@@ -1241,6 +1521,7 @@ function tryDeleteIncome(id){
 function openAddSheet(){
   if(!canEdit()) return;
   editingId = null;
+  resetSharedFields();
   el('fDate').value = todayStr();
   el('fAmount').value = '';
   el('fName').value = '';
@@ -1261,6 +1542,7 @@ function openEditExpense(id){
   var e = bucket(D, curLedger()).expenses.find(function(x){ return x.id === id; });
   if(!e) return;
   editingId = id;
+  resetSharedFields();
   el('fDate').value = e.date;
   el('fAmount').value = Number(e.amount).toLocaleString();
   el('fName').value = e.name;
@@ -1268,10 +1550,16 @@ function openEditExpense(id){
   catsExpanded = false;
   selectedPay = e.pay || null;
   selectedCard = e.card || null;
+  var shared = isCommon(curLedger()) && D.v2['expense:' + id];
+  if(shared){ el('fSharedPayer').value = shared.payer || ''; el('commonExpenseFields').open = true; }
   renderCatChips();
   renderPayPicker();
   el('modeToggle').style.display = 'none';
   setEntryMode('expense');
+  if(shared){
+    el('fSchedule').value = shared.month === e.date.slice(0,7) ? shared.rule || '' : '';
+    renderSharedPayment(false, shared.card);
+  }
   el('addOverlay').classList.add('open');
 }
 
@@ -1305,6 +1593,9 @@ function setEntryMode(mode){
   el('fName').placeholder = isIncome ? (isFund(l) ? '예: 처음 가지고 있던 금액' : l === 'common' ? '예: 캐시워크, 오늘의집 적립' : '예: 10월 월급') : (isFund(l) ? '예: 제주 항공권' : '예: 이마트 장보기');
   el('catField').style.display = isIncome ? 'none' : 'flex';
   el('payField').style.display = (!isIncome && supportsPay(l)) ? 'flex' : 'none'; // 결제수단은 경조사 장부 제외
+  el('commonExpenseFields').hidden = isIncome || !isCommon(l);
+  renderEntrySchedule();
+  renderSharedPayment();
   el('incomeHint').style.display = isIncome ? 'block' : 'none';
   el('incomeHint').textContent = l === 'common'
     ? '예산에는 포함되지 않고, 상단 총액에만 더해져요 (생활비통장에 합쳐지는 돈)'
@@ -1335,7 +1626,7 @@ function renderPayPicker(){
   }).join('');
   renderCardPicker();
 }
-function pickPay(p){ selectedPay = p; renderPayPicker(); }
+function pickPay(p){ selectedPay = p; renderPayPicker(); renderSharedPayment(); }
 
 // 개인 장부에서 신용카드를 고르면 등록된 카드 목록이 한 줄 더 나옴 (안 골라도 저장됨)
 function renderCardPicker(){
@@ -1394,6 +1685,7 @@ function applySuggestion(i){
   if(supportsPay(curLedger()) && e.pay){ selectedPay = e.pay; selectedCard = e.card || null; } // 결제수단은 경조사 장부 제외
   renderCatChips();
   renderPayPicker();
+  renderSharedPayment();
   el('nameSuggest').innerHTML = ''; // 고른 뒤에는 닫음 (다시 입력하면 나타남)
 }
 
@@ -1421,6 +1713,22 @@ function saveEntry(){
     if(l === 'common') item.sub = '';
     if(supportsCards(l)) item.card = selectedPay === '신용카드' ? (selectedCard || '') : '';
     op = { t:'ex', l:l, item:item };
+    if(isCommon(l)){
+      var rule = el('fSchedule').value;
+      var month = date.slice(0,7);
+      var payer = el('fSharedPayer').value;
+      if(rule){
+        var occurrence = scheduledExpenses(D, month).find(function(e){ return e.rule.id === rule; });
+        if(!occurrence || (occurrence.paid && occurrence.paid.id !== editingId)){
+          alert('이 정기 지출은 다른 내역에 연결됐거나 예정에서 빠졌어요.');
+          renderEntrySchedule();
+          return;
+        }
+        if(!editingId) item.id = 'scheduled-' + rule + '-' + month;
+      }
+      op.shared = { rule:rule, month:rule ? month : '', payer:payer,
+        card:payer && selectedPay === '신용카드' ? el('fSharedCard').value : '' };
+    }
   }
 
   viewMonth = date.slice(0,7);

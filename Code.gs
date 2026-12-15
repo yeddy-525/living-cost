@@ -8,7 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 // 앱이 이 값을 확인해서, 서버가 옛 버전이면 올리지 않고 변경을 기기에 보관함 (새 필드가 조용히 버려지는 사고 방지)
-const SCHEMA = 6
+const SCHEMA = 7
 
 const SH = {
   EXPENSES : 'Expenses',
@@ -23,7 +23,8 @@ const SH = {
   LEDGER_INC  : 'Ledger_Income',
   LEDGER_CATS : 'Ledger_Categories',
   LEDGER_CARDS: 'Ledger_Cards',      // 예진/재하가 등록한 신용카드 (실적 기준액 포함)
-  EVENT       : 'Event'              // 경조사통장 설정 + 비상금통장 목표 (key, value)
+  EVENT       : 'Event',             // 경조사통장 설정 + 비상금통장 목표 (key, value)
+  V2          : 'V2'                 // 신규 설정·거래 메타데이터 (key, JSON value)
 }
 
 const LEDGERS = ['yj', 'jh', 'event', 'emergency', 'travel']
@@ -68,6 +69,7 @@ function doGet(e) {
         ledgers: readLedgers(ss),
         eventCfg: readEvent(ss),
         goals: readGoals(ss),
+        v2: readV2(ss),
         _schema: SCHEMA,
         _rev: readRevision(ss),
         _savedAt: readSavedAt(ss)
@@ -97,6 +99,11 @@ function doPost(e) {
         if (D._expectedRev !== rev) return json({ ok: false, error: 'conflict' })
       } else if (PropertiesService.getScriptProperties().getProperty('LC_REQUIRE_REVISION') === '1') {
         return json({ ok: false, error: 'upgrade' })
+      }
+      // 구버전 앱도 응답의 v2를 되보낼 수 있다. 신규 앱의 명시적인 저장 요청만 반영한다.
+      const v2Rows = D._writeV2 === true ? serializeV2(D.v2) : null
+      if (D._writeV2 === true && (!Number.isSafeInteger(D._expectedRev) || !v2Rows)) {
+        return json({ ok: false, error: 'bad request' })
       }
       const expenses = D.expenses
       const income = D.income
@@ -131,6 +138,7 @@ function doPost(e) {
       }
       // 목표값(goals)이 없는 업로드(옛 화면)는 시트에 있던 값을 유지함
       writeEvent(ss, eventCfg, goals)
+      if (v2Rows) writeRows(ss, SH.V2, v2Rows, ['key', 'value'], ['key', 'value'])
       writeSavedAt(ss, D._savedAt || Date.now())
 
       return json({ ok: true, _schema: SCHEMA, _rev: nextRev })
@@ -390,4 +398,23 @@ function readRevision(ss) {
 function writeRevision(ss, rev) {
   const sh = getOrCreate(ss, SH.SETTINGS, ['key', 'value'])
   sh.getRange(3, 1, 1, 2).setValues([['_rev', rev]])
+}
+
+function readV2(ss) {
+  const data = Object.create(null)
+  readRows(ss, SH.V2, ['key', 'value']).forEach(function(row) {
+    data[row.key] = JSON.parse(row.value)
+  })
+  return data
+}
+
+function serializeV2(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const rows = Object.keys(data).map(function(key) {
+    const record = data[key]
+    return {key: key, value: record && typeof record === 'object' && !Array.isArray(record) ? JSON.stringify(record) : null}
+  })
+  return rows.every(function(row) {
+    return /^[a-z]+:[a-zA-Z0-9:_-]+$/.test(row.key) && row.value && row.value.length <= 30000
+  }) ? rows : null
 }

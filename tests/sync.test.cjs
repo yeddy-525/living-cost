@@ -62,6 +62,13 @@ async function verifySync(gasSource, htmlSource) {
 
   const script = htmlSource.split('<script>')[1].split('// ── 초기화')[0];
   function client(fetchFn, stored = new Map()) {
+    const fields = new Map();
+    const document = { createElement() {
+      return {textContent:'', get innerHTML() { return this.textContent.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'); }};
+    }, getElementById(id) {
+      if (!fields.has(id)) fields.set(id, {innerHTML:'', textContent:'', hidden:false});
+      return fields.get(id);
+    }};
     const local = {
       getItem: key => stored.get(key) ?? null,
       setItem: (key, value) => { stored.set(key, String(value)); },
@@ -69,14 +76,15 @@ async function verifySync(gasSource, htmlSource) {
     };
     local.setItem('lc_gas_url', 'https://example.invalid/gas');
     local.setItem('lc_gas_key', 'test-key');
-    return new Function('localStorage', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'alert', script + `
+    return new Function('localStorage', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'alert', 'document', script + `
       renderAll = renderSyncStatus = setSyncIndicator = function(){};
-      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance,
+      return { commit, flush, pull, canEdit, budgetForMonth, eventCalc, fundBalance, commonBudgetInfo, scheduledExpenses, refundsForMonth, cardPerformanceExpenses,
+        showCommon: function(month){ viewMonth = month; renderCommonCard(); renderSharedPlan(); return document; },
         state: function(){ return D; }, queued: function(){ return pending.length; }, settled: function(){ return flushP; } };
     `)(local, (url, opts) => {
       check(/^https:\/\/example\.invalid\/gas(?:\?|$)/.test(url), 'unexpected GAS host');
       return Promise.resolve(fetchFn(opts)).then(value => ({json: () => Promise.resolve(value)}));
-    }, class { abort() {} }, () => 0, () => {}, () => {});
+    }, class { abort() {} }, () => 0, () => {}, () => {}, document);
   }
 
   const v5 = read();
@@ -178,6 +186,64 @@ async function verifySync(gasSource, htmlSource) {
   await delayedPull;
   check(hasExpenses('a', 'b') && d.state().expenses.length === 2, 'delayed pull cannot restore locally deleted row');
 
+  const common = client(transport);
+  await common.pull();
+  const rule = {id: 'water', from: '2026-12', until: '', name: '합성 공과금', cat: '관리비', day: 31, amount: null};
+  common.commit({t: 'recurring', rule});
+  await common.settled();
+  const schedule = month => common.scheduledExpenses(common.state(), month);
+  const budget = month => common.commonBudgetInfo(common.state(), month);
+  const refund = month => common.refundsForMonth(common.state(), month);
+  const dashboard = common.showCommon('2026-12');
+  check(dashboard.getElementById('ledgerCard').innerHTML.includes('금액 미정 1건') &&
+    dashboard.getElementById('scheduledPending').innerHTML.includes('금액 미정'),
+    'common budget and schedule display unknown amounts');
+  check(schedule('2026-11').length === 0 && schedule('2027-02')[0].due === '2027-02-28', 'recurring item starts on its month and uses the last day in short months');
+  check(budget('2026-12').unknown === 1 && budget('2026-12').available === 4000, 'unknown amount is counted and does not reserve budget');
+
+  common.commit({t: 'recurring', rule: {...rule, from: '2027-01', amount: 450}});
+  await common.settled();
+  check(budget('2026-12').unknown === 1 && budget('2027-01').planned === 450, 'future edit leaves historical recurring amount intact');
+  const sharedItem = {...expense('shared'), date: '2027-01-31', amount: 550, pay: '신용카드'};
+  const shared = {rule: 'water', month: '2027-01', payer: 'yj', card: 'card'};
+  common.commit({t: 'ex', l: 'common', item: sharedItem, shared});
+  await common.settled();
+  check(schedule('2027-01')[0].paid.id === 'shared' && budget('2027-01').planned === 0 && budget('2027-01').spent === 550 && budget('2027-01').available === -550, 'a linked payment removes the reserve and is counted once');
+  check(common.state().ledgers.yj.expenses.length === 1 && common.cardPerformanceExpenses(common.state(), 'yj','2027-01')[0].amount === 550 &&
+    common.cardPerformanceExpenses(common.state(), 'jh','2027-01').length === 0, 'shared card transaction contributes only to the right card performance');
+  check(refund('2027-02').some(r => r.expense.id === 'shared' && !r.paid), 'pending refund remains visible in the following month');
+  common.showCommon('2027-01');
+  check(dashboard.getElementById('ledgerCard').innerHTML.includes('550원 부족') &&
+    !dashboard.getElementById('scheduledPaidGroup').hidden &&
+    dashboard.getElementById('refundPending').innerHTML.includes('입금 확인'), 'dashboard shows overspend, completed payment and pending refund');
+  common.commit({t: 'refund', id: 'shared', payer: 'yj', amount: 550, date: '2027-02-01'});
+  await common.settled();
+  check(refund('2027-02').some(r => r.expense.id === 'shared' && r.paid === '2027-02-01') &&
+    read().income.length === 1 && budget('2027-01').spent === 550, 'refund confirmation adds no cash transaction and preserves spend');
+  common.commit({t: 'refund', id: 'shared', payer: 'yj', amount: 550, date: ''});
+  await common.settled();
+  check(refund('2027-02').some(r => r.expense.id === 'shared' && !r.paid), 'refund confirmation can be reverted');
+
+  const v6 = read();
+  v6.v2 = {'expense:shared': {payer:'jh'}};
+  check(write({...v6, _expectedRev: v6._rev}).ok && read().v2['expense:shared'].payer === 'yj', 'schema 6 writes cannot change schema 7 data');
+  const revBeforeBadV2 = read()._rev;
+  check(write({...read(), _expectedRev: revBeforeBadV2, _writeV2: true, v2: {'expense:shared': null}}).error === 'bad request' && read()._rev === revBeforeBadV2, 'bad V2 data is rejected before writes');
+
+  common.commit({t: 'ex', l: 'common', item: {...sharedItem, date:'2027-02-01'}, shared});
+  await common.settled();
+  check(!schedule('2027-01')[0].paid && !schedule('2027-02')[0].paid, 'moving a payment reopens original month and does not automatically close destination month');
+
+  common.commit({t: 'ex', l: 'common', item: {...sharedItem, date:'2027-02-01'}, shared:{...shared, month:'2027-02'}});
+  await common.settled();
+  check(schedule('2027-02')[0].paid.id === 'shared', 'an existing transaction can be relinked in its new month');
+  common.commit({t: 'exDel', l: 'common', id:'shared'});
+  await common.settled();
+  check(!schedule('2027-02')[0].paid && !read().v2['expense:shared'] && !refund('2027-02').length, 'deleting the linked expense removes the refund and reopens the occurrence');
+  common.commit({t: 'recurring', rule:{id:'water', from:'2027-03', disabled:true}});
+  await common.settled();
+  check(schedule('2027-03').length === 0 && schedule('2027-02').length === 1, 'ending a recurrence leaves past occurrence intact');
+
   let writes = 0;
   const busy = client(opts => {
     if (opts.method === 'POST') { writes++; return {ok: false, error: 'conflict'}; }
@@ -189,8 +255,8 @@ async function verifySync(gasSource, htmlSource) {
   check(writes === 3 && busy.queued() === 1, 'conflict retry is bounded and pending is retained');
 
   const oldServer = client(opts => {
-    check(opts.method !== 'POST', 'schema 6 app must not write to schema 5 server');
-    return {...read(), _schema: 5};
+    check(opts.method !== 'POST', 'schema 7 app must not write to schema 6 server');
+    return {...read(), _schema: 6};
   }, new Map([['lc_pending', JSON.stringify([{t: 'ex', item: expense('later')}])]]));
   await oldServer.flush();
   check(oldServer.queued() === 1, 'pending record survives schema mismatch');
