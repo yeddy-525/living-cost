@@ -1750,22 +1750,26 @@ function openPlanActual(who,item){
   if(!supportsCards(who) || !canEdit()) return;
   var month = viewMonth, saved = D.v2[actualPlanKey(who,month,item)];
   var candidates = item === 'allowance' ? [] : availablePlanTransactions(D,who,month,item);
-  var mode = saved ? saved.mode : candidates.length ? 'linked' : 'manual';
+  var fund = planFund(item);
+  var mode = saved ? saved.mode : (fund || candidates.length ? 'linked' : 'manual');
+  var sourcePath = fund ? '공통 → ' + LEDGER_NAMES[item] + ' → + → 입금' :
+    LEDGER_NAMES[who] + ' → + → ' + (item === 'salary' ? '수입' : '지출');
   var currentDate = todayStr();
   var date = saved && saved.date ? saved.date : currentDate.slice(0,7) === month ? currentDate : monthEnd(month);
   planEditor = { who:who, month:month, item:item, kind:'actual' };
   el('planEditorFields').innerHTML = '<div class="field"><label for="fActualMode">기록 방법</label><select id="fActualMode" onchange="togglePlanActualMode()">' +
     (item === 'allowance' ? '' : optionHtml('linked','기존 거래 선택')) +
-    optionHtml('manual',planFund(item) ? '입금 거래 한 건 등록' : '금액 직접 입력') + '</select></div>' +
+    optionHtml('manual',fund ? '입금 거래 한 건 등록' : '금액 직접 입력') + '</select></div>' +
     '<div class="field" id="planActualLinks">' + (candidates.length ? '<span class="ledger-label">거래 내역에서 이 계획에 해당하는 건을 선택하세요.</span>' + candidates.map(function(e){
       var checked = saved && saved.mode === 'linked' && saved.ids.includes(e.id);
       return '<label class="checkbox-label"><input type="checkbox" value="' + attr(e.id) + '"' + (checked ? ' checked' : '') + '>' +
         escapeHtml(e.date) + ' · ' + escapeHtml(e.name || PLAN_LABELS[item]) + ' · ' + fmtWon(e.amount) + '</label>';
-    }).join('') : '<span class="ledger-label">이 달에 연결할 거래가 없어요.</span>') + '</div>' +
-    '<div id="planActualManual"><div class="field"><label for="fActualAmount">이 달에 이행한 금액</label><input id="fActualAmount" type="text" class="amt" data-amount inputmode="numeric" value="' +
+    }).join('') : '<p class="ledger-label">이 달에 선택할 거래가 없어요. ‘' + sourcePath +
+      '’에서 기록한 거래가 여기에 나와요. 다른 계획에 이미 연결한 건은 목록에서 빠져요.</p>') + '</div>' +
+    '<div id="planActualManual"><div class="field"><label for="fActualAmount">이번 달 합계</label><input id="fActualAmount" type="text" class="amt" data-amount inputmode="numeric" value="' +
     amountText(saved && saved.mode === 'manual' ? saved.amount : 0) + '"></div><div class="field"><label for="fActualDate">날짜</label><input id="fActualDate" type="date" min="' +
     month + '-01" max="' + monthEnd(month) + '" value="' + date + '"></div>' +
-    (planFund(item) ? '<p class="ledger-label">이미 통장에 입금을 입력했다면 ‘기존 거래 선택’을 이용하세요.</p>' :
+    (fund ? '<p class="ledger-label">이미 통장에 입금을 입력했다면 ‘기존 거래 선택’을 이용하세요.</p>' :
       '<p class="ledger-label">입력한 금액은 이 계획의 진행 상황에 반영돼요.</p>') +
     '<p class="ledger-label">기록을 취소하려면 금액을 0원으로 저장하세요.</p></div>';
   el('fActualMode').value = mode;
